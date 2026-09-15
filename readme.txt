@@ -4,7 +4,7 @@ Tags: cookie consent, gdpr, ccpa, cookie banner, privacy policy
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.6.2
+Stable tag: 1.6.3
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -104,6 +104,10 @@ No plugin can. AI Privacy Center provides tools and records to help you meet you
 
 == Changelog ==
 
+= 1.6.3 =
+* Fixed: a site that still had the plugin's predecessor ("AI Privacy Center", version 1.5.x and earlier) active alongside this one showed visitors two consent banners. The folder name changed when the plugin was renamed, so WordPress keeps both installed instead of upgrading one to the other. This plugin now detects the older one and does not load its banner until the older one is removed, and says so on its settings screen and the Plugins screen.
+* Server-side tracker blocking is deliberately not affected by that check and keeps running in both plugins: the rewrite is idempotent, and this version blocks inline scripts, tracking pixels and iframe embeds that 1.5.x did not.
+
 = 1.6.2 =
 * Corrected the Plugin URI header, which pointed at a page that had not been published.
 * Housekeeping only. No change to plugin behavior.
@@ -141,6 +145,9 @@ No plugin can. AI Privacy Center provides tools and records to help you meet you
 * Dead-URL default fixes.
 
 == Upgrade Notice ==
+
+= 1.6.3 =
+Fixes double consent banners on sites that still have the older "AI Privacy Center" plugin active. If you see the new notice telling you to delete that plugin, do -- your settings have already been copied across.
 
 = 1.6.2 =
 Housekeeping only — no code change.

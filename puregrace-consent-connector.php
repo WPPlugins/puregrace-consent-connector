@@ -3,7 +3,7 @@
  * Plugin Name: PureGrace Consent Connector for AI Privacy Center
  * Plugin URI: https://aiprivacycenter.com/wordpress-cookie-consent/
  * Description: Blocks hardcoded trackers server-side before the browser parses them, and connects your site to the AI Privacy Center consent platform (a service by Pure Grace AI, LLC).
- * Version: 1.6.2
+ * Version: 1.6.3
  * Requires at least: 5.8
  * Requires PHP: 7.4
  * Author: Pure Grace AI, LLC
@@ -41,7 +41,7 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
-define( 'PGCC_VERSION', '1.6.2' );
+define( 'PGCC_VERSION', '1.6.3' );
 define( 'PGCC_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 
 // Production defaults. Centralized so the settings form, the wp_head injection,
@@ -377,6 +377,16 @@ function pgcc_ajax_verify_config() {
 // preserving the "load synchronously before any other script" requirement.
 add_action( 'wp_enqueue_scripts', 'pgcc_enqueue_widget_snippet', 0 );
 function pgcc_enqueue_widget_snippet() {
+    // The superseded "AI Privacy Center" plugin is still active and will enqueue
+    // its own banner stub on this same request. Stand down rather than put a
+    // second banner in front of the visitor; the admin notice says why, and the
+    // server-side neutralizer below is deliberately NOT gated on this -- running
+    // both is harmless (the rewrite is idempotent) and the newer one covers
+    // inline scripts, pixels and iframes that 1.5.x did not.
+    if ( pgcc_legacy_plugin_active() ) {
+        return;
+    }
+
     // Operator opted this site out of banner injection (banner loaded elsewhere).
     if ( ! pgcc_should_inject_banner() ) {
         return;
@@ -630,6 +640,32 @@ function pgcc_detect_cache_plugins() {
     return array_values( array_unique( $found ) );
 }
 
+/**
+ * Whether the superseded "AI Privacy Center" plugin (1.5.x and earlier) is
+ * still active on this site.
+ *
+ * WordPress cannot treat this plugin as an upgrade of that one, because the
+ * folder slug changed at 1.6.0. Both therefore stay installed, both stay
+ * active, and both enqueue a consent-banner stub -- so the visitor sees two
+ * banners. pgcc_enqueue_widget_snippet() stands this plugin's banner down
+ * while that is true, and pgcc_legacy_plugin_notice() tells the operator why.
+ *
+ * The old plugin's code is loaded in the same request when it is active, so its
+ * own constant and class are the authoritative signal and cost nothing to read.
+ * The is_plugin_active() path is a belt-and-braces fallback for a renamed or
+ * half-loaded copy, and is admin-only on purpose: it pulls in
+ * wp-admin/includes/plugin.php, which has no business on a front-end request.
+ */
+function pgcc_legacy_plugin_active() {
+    if ( defined( 'APC_VERSION' ) || class_exists( 'APC_Neutralizer' ) ) {
+        return true;
+    }
+    if ( is_admin() ) {
+        return pgcc_is_plugin_active( 'apc-privacy-center/apc-privacy-center.php' );
+    }
+    return false;
+}
+
 /** is_plugin_active() wrapper that loads the admin plugin API if needed. */
 function pgcc_is_plugin_active( $plugin_file ) {
     if ( ! function_exists( 'is_plugin_active' ) ) {
@@ -682,6 +718,29 @@ function pgcc_missing_key_notice() {
         . 'This plugin is active but has no Widget Key, so it is not blocking any trackers or showing the '
         . 'consent banner yet. <a href="' . esc_url( $settings_url ) . '">Enter your Widget Key</a> '
         . '(from your AI Privacy Center dashboard → Website Settings) to turn protection on.</p></div>';
+}
+
+// LOUD guardrail: the old plugin under its previous name is still active, so
+// this plugin has stood its banner down to avoid showing the visitor two. That
+// is invisible from the front end (the site looks fine -- the OLD banner is the
+// one rendering), so say it plainly on our own screens until it is resolved.
+add_action( 'admin_notices', 'pgcc_legacy_plugin_notice' );
+function pgcc_legacy_plugin_notice() {
+    if ( ! current_user_can( 'manage_options' ) ) {
+        return;
+    }
+    if ( ! pgcc_is_plugin_screen() ) {
+        return; // Guideline 11 -- only speak on our own screens
+    }
+    if ( ! pgcc_legacy_plugin_active() ) {
+        return;
+    }
+    echo '<div class="notice notice-error"><p><strong>PureGrace Consent Connector: the older "AI Privacy Center" plugin is still active.</strong> '
+        . 'This plugin replaces it under a new name, so WordPress keeps both installed rather than upgrading one to the other. '
+        . 'To stop visitors seeing two consent banners, this plugin is not loading its banner until the old one is gone. '
+        . 'Deactivate and delete <em>AI Privacy Center</em> on the '
+        . '<a href="' . esc_url( admin_url( 'plugins.php' ) ) . '">Plugins screen</a>. '
+        . 'Your Widget Key and settings have already been copied across, and server-side tracker blocking is running either way.</p></div>';
 }
 
 // Guardrail: Google Consent Mode EXEMPTS Google tags from server-side blocking.
