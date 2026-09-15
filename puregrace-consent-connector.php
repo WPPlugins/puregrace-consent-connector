@@ -1,0 +1,749 @@
+<?php
+/**
+ * Plugin Name: PureGrace Consent Connector for AI Privacy Center
+ * Plugin URI: https://aiprivacycenter.com/wordpress-cookie-consent/
+ * Description: Blocks hardcoded trackers server-side before the browser parses them, and connects your site to the AI Privacy Center consent platform (a service by Pure Grace AI, LLC).
+ * Version: 1.6.2
+ * Requires at least: 5.8
+ * Requires PHP: 7.4
+ * Author: Pure Grace AI, LLC
+ * Author URI: https://puregraceai.com/
+ * License: GPL-2.0-or-later
+ * License URI: https://www.gnu.org/licenses/gpl-2.0.html
+ * Text Domain: puregrace-consent-connector
+ *
+ * SCOPE:
+ *   1. Settings — stores the site's widget key and platform endpoints. Policy
+ *      pages themselves are written by the platform through WordPress core's
+ *      REST API; see "NOTE ON POLICY DELIVERY" at the foot of this file.
+ *   2. Widget snippet injection — enqueues the consent banner stub.
+ *   3. Server-side output-buffer neutralization of hardcoded trackers (Track A
+ *      prior-restraint) across four tag families: external <script src> tags,
+ *      inline (no-src) <script> snippets, <img> tracking pixels, and <iframe>
+ *      embeds. See class-pgcc-neutralizer.php for the transform and "CACHE
+ *      INTERACTION" below for the cache caveat.
+ *
+ * CACHE INTERACTION (READ THIS):
+ *   The rewrite runs in a PHP output buffer during page generation, so it always
+ *   runs for an UNCACHED request and a full-page cache that captures our buffer
+ *   stores the already-rewritten HTML. BUT a full-page cache drop-in
+ *   (advanced-cache.php / WP_CACHE) can serve a cached page BEFORE plugins load —
+ *   so a page cached while this feature was inactive (or by a cache whose buffer
+ *   wrapped ours) can serve RAW tracker tags to anonymous visitors while a
+ *   logged-in admin (who bypasses page cache) sees the rewrite working. That is a
+ *   silent failure. Mitigations here: (a) best-effort purge of known caches when
+ *   the widget key is saved, and (b) an admin notice when an incompatible cache
+ *   plugin is detected, instructing the operator to purge and verify while
+ *   logged OUT. We cannot guarantee ordering against an arbitrary cache drop-in.
+ */
+
+if ( ! defined( 'ABSPATH' ) ) {
+    exit;
+}
+
+define( 'PGCC_VERSION', '1.6.2' );
+define( 'PGCC_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
+
+// Production defaults. Centralized so the settings form, the wp_head injection,
+// the self-host exemption list, and the unknown-host reporter can never drift
+// apart. The API + widget bundles are served from the app host under
+// /api/v1/widget/ (there is no api.* or cdn.* subdomain).
+define( 'PGCC_DEFAULT_PLATFORM_URL', 'https://app.aiprivacycenter.com' );
+define( 'PGCC_DEFAULT_STUB_URL', 'https://app.aiprivacycenter.com/api/v1/widget/apc-stub.min.js' );
+
+require_once PGCC_PLUGIN_DIR . 'includes/class-pgcc-neutralizer.php';
+
+// ---------------------------------------------------------------------------
+// Upgrade path from the pre-1.6.0 `apc_` option names
+// ---------------------------------------------------------------------------
+
+/**
+ * In 1.6.0 the plugin was renamed and every declaration, option and action was
+ * re-prefixed from `apc_` to `pgcc_`. Stored settings live in the options table
+ * under the OLD names on any site that installed 1.5.x or earlier, so copy them
+ * across once. The old rows are intentionally left in place: a downgrade then
+ * still finds its settings, and nothing else reads them.
+ */
+add_action( 'plugins_loaded', 'pgcc_migrate_legacy_options' );
+function pgcc_migrate_legacy_options() {
+    if ( '1' === get_option( 'pgcc_options_migrated', '' ) ) {
+        return;
+    }
+
+    $map = array(
+        'apc_widget_key'    => 'pgcc_widget_key',
+        'apc_platform_url'  => 'pgcc_platform_url',
+        'apc_stub_url'      => 'pgcc_stub_url',
+        'apc_gcm_enabled'   => 'pgcc_gcm_enabled',
+        'apc_inject_banner' => 'pgcc_inject_banner',
+    );
+
+    foreach ( $map as $legacy => $current ) {
+        $legacy_value = get_option( $legacy, null );
+        if ( null === $legacy_value || false === $legacy_value ) {
+            continue; // nothing stored under the old name
+        }
+        if ( null !== get_option( $current, null ) ) {
+            continue; // never clobber a value already saved under the new name
+        }
+        update_option( $current, $legacy_value );
+    }
+
+    update_option( 'pgcc_options_migrated', '1' );
+}
+
+// ---------------------------------------------------------------------------
+// Settings page
+// ---------------------------------------------------------------------------
+
+add_action( 'admin_menu', 'pgcc_add_settings_page' );
+function pgcc_add_settings_page() {
+    add_options_page(
+        'PureGrace Consent Connector',
+        'Consent Connector',
+        'manage_options',
+        'puregrace-consent-connector',
+        'pgcc_render_settings_page'
+    );
+}
+
+/**
+ * The screen id of this plugin's own settings page, as WordPress builds it for
+ * a page added under Settings with add_options_page().
+ */
+const PGCC_SETTINGS_SCREEN = 'settings_page_puregrace-consent-connector';
+
+/**
+ * Whether the current admin screen is one where this plugin may speak: its own
+ * settings page, or the Plugins list (where an operator is already looking at
+ * plugin state). Everywhere else the plugin stays silent — see Guideline 11 on
+ * not hijacking the dashboard.
+ */
+function pgcc_is_plugin_screen() {
+    if ( ! function_exists( 'get_current_screen' ) ) {
+        return false;
+    }
+    $screen = get_current_screen();
+    if ( ! $screen ) {
+        return false;
+    }
+    return PGCC_SETTINGS_SCREEN === $screen->id || 'plugins' === $screen->id;
+}
+
+/**
+ * Static assets for the settings screen. Enqueued only on that screen, and only
+ * ever as registered files — no markup is printed inline.
+ */
+add_action( 'admin_enqueue_scripts', 'pgcc_enqueue_admin_assets' );
+function pgcc_enqueue_admin_assets( $hook_suffix ) {
+    if ( PGCC_SETTINGS_SCREEN !== $hook_suffix ) {
+        return;
+    }
+
+    wp_enqueue_script(
+        'pgcc-admin-verify',
+        plugins_url( 'assets/js/admin-verify.js', __FILE__ ),
+        array(),
+        PGCC_VERSION,
+        true
+    );
+
+    wp_localize_script(
+        'pgcc-admin-verify',
+        'pgccVerify',
+        array(
+            'ajaxUrl'     => admin_url( 'admin-ajax.php' ),
+            'nonce'       => wp_create_nonce( 'pgcc_verify_config' ),
+            'checking'    => __( 'Checking…', 'puregrace-consent-connector' ),
+            'done'        => __( 'Done.', 'puregrace-consent-connector' ),
+            'unreachable' => __( 'Could not reach the server. Try again.', 'puregrace-consent-connector' ),
+        )
+    );
+}
+
+add_action( 'admin_init', 'pgcc_register_settings' );
+function pgcc_register_settings() {
+    register_setting( 'pgcc_settings', 'pgcc_widget_key', array(
+        'type'              => 'string',
+        'sanitize_callback' => 'pgcc_sanitize_widget_key',
+    ) );
+    register_setting( 'pgcc_settings', 'pgcc_platform_url', array(
+        'type'              => 'string',
+        'sanitize_callback' => 'esc_url_raw',
+    ) );
+    register_setting( 'pgcc_settings', 'pgcc_stub_url', array(
+        'type'              => 'string',
+        'sanitize_callback' => 'esc_url_raw',
+    ) );
+    register_setting( 'pgcc_settings', 'pgcc_gcm_enabled', array(
+        'type'              => 'boolean',
+        'sanitize_callback' => 'pgcc_sanitize_bool',
+    ) );
+    register_setting( 'pgcc_settings', 'pgcc_inject_banner', array(
+        'type'              => 'boolean',
+        'sanitize_callback' => 'pgcc_sanitize_bool',
+    ) );
+}
+
+/**
+ * Whether the plugin should inject the consent-banner stub into wp_head.
+ * Defaults to ON. Turn OFF on a site that already loads the APC banner another
+ * way (e.g. a theme snippet or a WPCode snippet) so the plugin runs ONLY the
+ * server-side tracker neutralizer and does not load a second banner.
+ * The option is only ever '' or '1'; a fresh install has no stored value, so we
+ * treat "not set" as ON.
+ */
+function pgcc_should_inject_banner() {
+    $val = get_option( 'pgcc_inject_banner', null );
+    if ( null === $val || false === $val ) {
+        return true; // default ON for fresh installs
+    }
+    return '1' === $val;
+}
+
+function pgcc_sanitize_bool( $value ) {
+    return ( $value === '1' || $value === 1 || $value === true || $value === 'true' ) ? '1' : '';
+}
+
+function pgcc_sanitize_widget_key( $key ) {
+    $key = sanitize_text_field( $key );
+    if ( $key && ! preg_match( '/^wk_[a-f0-9]{32}$/', $key ) ) {
+        add_settings_error( 'pgcc_widget_key', 'invalid', 'Widget key must match format: wk_ followed by 32 hex characters.' );
+        return get_option( 'pgcc_widget_key', '' );
+    }
+    return $key;
+}
+
+function pgcc_render_settings_page() {
+    if ( ! current_user_can( 'manage_options' ) ) {
+        return;
+    }
+    ?>
+    <div class="wrap">
+        <h1>PureGrace Consent Connector</h1>
+        <form method="post" action="options.php">
+            <?php settings_fields( 'pgcc_settings' ); ?>
+            <table class="form-table">
+                <tr>
+                    <th scope="row"><label for="pgcc_widget_key">Widget Key</label></th>
+                    <td>
+                        <input type="text" id="pgcc_widget_key" name="pgcc_widget_key"
+                               value="<?php echo esc_attr( get_option( 'pgcc_widget_key', '' ) ); ?>"
+                               class="regular-text" placeholder="wk_abc123..." />
+                        <p class="description">Your AI Privacy Center widget key. Found in your AI Privacy Center dashboard under Website Settings.</p>
+                    </td>
+                </tr>
+                <tr>
+                    <th scope="row"><label for="pgcc_platform_url">Platform URL</label></th>
+                    <td>
+                        <input type="url" id="pgcc_platform_url" name="pgcc_platform_url"
+                               value="<?php echo esc_attr( get_option( 'pgcc_platform_url', PGCC_DEFAULT_PLATFORM_URL ) ); ?>"
+                               class="regular-text" />
+                        <p class="description">The AI Privacy Center API base URL.</p>
+                    </td>
+                </tr>
+                <tr>
+                    <th scope="row"><label for="pgcc_stub_url">Widget Stub URL</label></th>
+                    <td>
+                        <input type="url" id="pgcc_stub_url" name="pgcc_stub_url"
+                               value="<?php echo esc_attr( get_option( 'pgcc_stub_url', PGCC_DEFAULT_STUB_URL ) ); ?>"
+                               class="regular-text" />
+                        <p class="description">URL for the consent banner stub script.</p>
+                    </td>
+                </tr>
+                <tr>
+                    <th scope="row">Consent Banner</th>
+                    <td>
+                        <label>
+                            <input type="checkbox" id="pgcc_inject_banner" name="pgcc_inject_banner" value="1"
+                                   <?php checked( pgcc_should_inject_banner() ); ?> />
+                            Inject the AI Privacy Center consent banner on this site
+                        </label>
+                        <p class="description">Leave this ON for a normal install. Turn it OFF only if this
+                        site already loads the AI Privacy Center banner another way (a theme or WPCode
+                        snippet) — then the plugin runs the server-side tracker blocker only, and won't load
+                        a second banner.</p>
+                    </td>
+                </tr>
+                <tr>
+                    <th scope="row">Google Consent Mode</th>
+                    <td>
+                        <label>
+                            <input type="checkbox" id="pgcc_gcm_enabled" name="pgcc_gcm_enabled" value="1"
+                                   <?php checked( get_option( 'pgcc_gcm_enabled', '' ), '1' ); ?> />
+                            This site runs Google Consent Mode
+                        </label>
+                        <p class="description">When enabled, Google tag scripts (Analytics, Tag Manager)
+                        are left in place so Consent Mode governs them instead of being neutralized by
+                        the server rewrite. Leave unchecked to hard-block Google tags like any other tracker.</p>
+                    </td>
+                </tr>
+            </table>
+            <?php submit_button(); ?>
+        </form>
+
+        <hr />
+        <h2>Verify configuration</h2>
+        <p class="description">
+            Confirms your Widget Key is recognized by AI Privacy Center and reports what this plugin is
+            currently doing. Save your settings first, then verify.
+        </p>
+        <p>
+            <button type="button" class="button" id="pgcc-verify-btn">Verify configuration</button>
+            <span id="pgcc-verify-result" style="margin-left:8px;"></span>
+        </p>
+    </div>
+    <?php
+}
+
+// ---------------------------------------------------------------------------
+// "Verify configuration" — pulls from the platform to confirm the key is real
+// and reports the plugin's current blocking state, so a non-expert gets an
+// unambiguous "you're protected" / "here's what's wrong" instead of guessing.
+// ---------------------------------------------------------------------------
+
+add_action( 'wp_ajax_pgcc_verify_config', 'pgcc_ajax_verify_config' );
+function pgcc_ajax_verify_config() {
+    check_ajax_referer( 'pgcc_verify_config' );
+    if ( ! current_user_can( 'manage_options' ) ) {
+        wp_send_json_error( array( 'message' => 'Not allowed.' ), 403 );
+    }
+
+    $key = get_option( 'pgcc_widget_key', '' );
+    if ( '' === $key ) {
+        wp_send_json_error( array( 'lines' => array(
+            '✗ No Widget Key is set — tracker blocking is OFF. Enter your key above and Save.',
+        ) ) );
+    }
+    if ( ! preg_match( '/^wk_[a-f0-9]{32}$/', $key ) ) {
+        wp_send_json_error( array( 'lines' => array(
+            '✗ The Widget Key is not in the expected format (wk_ + 32 hex characters).',
+        ) ) );
+    }
+
+    $platform  = rtrim( get_option( 'pgcc_platform_url', PGCC_DEFAULT_PLATFORM_URL ), '/' );
+    $gcm_on    = ( '1' === get_option( 'pgcc_gcm_enabled', '' ) );
+    $injecting = pgcc_should_inject_banner();
+
+    // Ask the platform whether it recognizes this key. 200 = recognized.
+    $resp = wp_remote_get(
+        $platform . '/api/v1/widget/' . rawurlencode( $key ) . '/config',
+        array( 'timeout' => 8, 'headers' => array( 'Accept' => 'application/json' ) )
+    );
+
+    $lines = array();
+    if ( is_wp_error( $resp ) ) {
+        wp_send_json_error( array( 'lines' => array(
+            '✗ Could not reach AI Privacy Center at ' . $platform . ' (' . $resp->get_error_message() . ').',
+            'Check the Platform URL above and that your server can make outbound requests.',
+        ) ) );
+    }
+
+    $code = (int) wp_remote_retrieve_response_code( $resp );
+    if ( 200 !== $code ) {
+        wp_send_json_error( array( 'lines' => array(
+            '✗ AI Privacy Center did not recognize this Widget Key (HTTP ' . $code . ').',
+            'Copy the key again from your dashboard → Website Settings, Save, then re-verify.',
+        ) ) );
+    }
+
+    // Key is valid + recognized. Report what the plugin is doing.
+    $lines[] = '✓ Widget Key recognized by AI Privacy Center.';
+    $lines[] = $gcm_on
+        ? '⚠ Google Consent Mode is ON — Google tags are NOT hard-blocked. Uncheck it if a scan still flags Google.'
+        : '✓ Server-side tracker blocking is active (Google tags are hard-blocked until consent).';
+    $lines[] = $injecting
+        ? '✓ The consent banner is being injected by this plugin.'
+        : 'ℹ Banner injection is OFF (you load the banner elsewhere); the plugin is blocking trackers only.';
+
+    $caches = pgcc_detect_cache_plugins();
+    if ( ! empty( $caches ) ) {
+        $lines[] = '⚠ A full-page cache is active (' . implode( ', ', $caches ) . '). Purge it, then re-check logged out.';
+    }
+
+    wp_send_json_success( array( 'lines' => $lines ) );
+}
+
+// ---------------------------------------------------------------------------
+// Widget snippet injection into wp_head
+// ---------------------------------------------------------------------------
+
+// Registered/enqueued via the standard WordPress script API (wp.org Plugin
+// Repo guidelines require this — a raw printf()'d <script> tag is flagged by
+// Plugin Check as WordPress.WP.EnqueuedResources.NonEnqueuedScript). Hooked at
+// priority 0 on wp_enqueue_scripts — the earliest normal front-end enqueue
+// point, before themes/other plugins register their own scripts at the
+// default priority 10 — so this still prints first among head scripts,
+// preserving the "load synchronously before any other script" requirement.
+add_action( 'wp_enqueue_scripts', 'pgcc_enqueue_widget_snippet', 0 );
+function pgcc_enqueue_widget_snippet() {
+    // Operator opted this site out of banner injection (banner loaded elsewhere).
+    if ( ! pgcc_should_inject_banner() ) {
+        return;
+    }
+
+    $widget_key = get_option( 'pgcc_widget_key', '' );
+    $stub_url   = get_option( 'pgcc_stub_url', PGCC_DEFAULT_STUB_URL );
+
+    if ( empty( $widget_key ) || empty( $stub_url ) ) {
+        return;
+    }
+
+    // No version string on an external CDN URL (false = omit ?ver=); print in
+    // <head> (false = not in footer).
+    wp_register_script( 'pgcc-widget-stub', esc_url( $stub_url ), array(), false, false );
+    wp_enqueue_script( 'pgcc-widget-stub' );
+}
+
+// The enqueue API has no built-in way to add a custom attribute, so the
+// data-apc-key attribute (which the stub script reads to identify this site)
+// is attached here via the standard script_loader_tag filter.
+add_filter( 'script_loader_tag', 'pgcc_add_widget_key_attribute', 10, 2 );
+function pgcc_add_widget_key_attribute( $tag, $handle ) {
+    if ( 'pgcc-widget-stub' !== $handle ) {
+        return $tag;
+    }
+    $widget_key = get_option( 'pgcc_widget_key', '' );
+    if ( empty( $widget_key ) ) {
+        return $tag;
+    }
+    return str_replace( ' src=', ' data-apc-key="' . esc_attr( $widget_key ) . '" src=', $tag );
+}
+
+// ---------------------------------------------------------------------------
+// Output-buffer tracker neutralization (Track A prior-restraint)
+//
+// HOOK / TIMING: we open the buffer on `template_redirect` at priority 0. That
+// fires AFTER WordPress has resolved the request to a front-end view but BEFORE
+// the theme template renders any output, so a single ob_start() captures the
+// ENTIRE document (doctype + <head> + <body>). The buffer is processed by
+// pgcc_rewrite_buffer() when PHP flushes it at end of request. Passing the
+// callback to ob_start() means it runs exactly once on flush.
+//
+// IDEMPOTENT: the transform itself is idempotent (already-neutralized tags carry
+// data-apc-blocked-by and no longer expose a src=, so a second pass is a no-op),
+// and we guard buffer registration with a static flag so we never stack two
+// buffers in one request.
+//
+// See the CACHE INTERACTION note in the plugin header for the full-page-cache
+// caveat and the mitigations (purge-on-save + admin notice).
+// ---------------------------------------------------------------------------
+
+add_action( 'template_redirect', 'pgcc_maybe_start_buffer', 0 );
+function pgcc_maybe_start_buffer() {
+    static $started = false;
+    if ( $started ) {
+        return; // never stack a second buffer in one request
+    }
+
+    // Only front-end HTML page views. Skip admin, AJAX, REST, cron, JSON, feeds,
+    // sitemaps, robots, and trackbacks — none of those are consent-banner pages
+    // and rewriting them risks corrupting non-HTML payloads.
+    if ( is_admin() ) {
+        return;
+    }
+    if ( defined( 'DOING_AJAX' ) && DOING_AJAX ) {
+        return;
+    }
+    if ( defined( 'REST_REQUEST' ) && REST_REQUEST ) {
+        return;
+    }
+    if ( defined( 'DOING_CRON' ) && DOING_CRON ) {
+        return;
+    }
+    if ( defined( 'XMLRPC_REQUEST' ) && XMLRPC_REQUEST ) {
+        return;
+    }
+    if ( function_exists( 'wp_is_json_request' ) && wp_is_json_request() ) {
+        return;
+    }
+    if ( is_feed() || is_trackback() || is_robots() ) {
+        return;
+    }
+
+    // Nothing configured → do not touch the site's output at all.
+    if ( '' === get_option( 'pgcc_widget_key', '' ) ) {
+        return;
+    }
+
+    $started = true;
+    ob_start( 'pgcc_rewrite_buffer' );
+}
+
+/**
+ * Output-buffer callback. Receives the full captured document, neutralizes known
+ * external tracker <script src> tags, fires best-effort capture of unknown
+ * external hosts, and returns the rewritten HTML. On any doubt it returns the
+ * buffer UNCHANGED — it must never corrupt or drop the page.
+ */
+function pgcc_rewrite_buffer( $html ) {
+    // Only process HTML responses. If another Content-Type was set (XML, JSON,
+    // an image, a PDF stream), leave the buffer byte-for-byte untouched.
+    if ( ! pgcc_response_is_html() ) {
+        return $html;
+    }
+    if ( ! is_string( $html ) || '' === $html ) {
+        return $html;
+    }
+
+    $cfg = array(
+        'site_host'   => pgcc_site_host(),
+        'self_hosts'  => pgcc_self_hosts(),
+        'gcm_enabled' => ( '1' === get_option( 'pgcc_gcm_enabled', '' ) ),
+    );
+
+    $out = PGCC_Neutralizer::rewrite( $html, $cfg );
+
+    if ( ! empty( $out['unknown'] ) ) {
+        pgcc_report_unknown_hosts( $out['unknown'] );
+    }
+
+    return $out['html'];
+}
+
+/**
+ * True only when the current response is (or is defaulting to) text/html. We
+ * inspect already-sent headers; if a non-HTML Content-Type was set we bail.
+ */
+function pgcc_response_is_html() {
+    foreach ( headers_list() as $header ) {
+        if ( stripos( $header, 'content-type:' ) === 0 ) {
+            return stripos( $header, 'text/html' ) !== false;
+        }
+    }
+    // No explicit Content-Type yet → WordPress front-end defaults to text/html.
+    return true;
+}
+
+/** First-party host derived from the site's home URL. */
+function pgcc_site_host() {
+    $host = wp_parse_url( home_url(), PHP_URL_HOST );
+    return is_string( $host ) ? strtolower( $host ) : '';
+}
+
+/**
+ * Hosts that belong to APC itself (the stub + platform) and must never be
+ * neutralized — otherwise the rewrite would neuter the very script that releases
+ * blocked trackers on consent.
+ */
+function pgcc_self_hosts() {
+    $hosts = array();
+    foreach ( array(
+        get_option( 'pgcc_stub_url', PGCC_DEFAULT_STUB_URL ),
+        get_option( 'pgcc_platform_url', PGCC_DEFAULT_PLATFORM_URL ),
+    ) as $url ) {
+        if ( ! empty( $url ) ) {
+            $h = wp_parse_url( $url, PHP_URL_HOST );
+            if ( is_string( $h ) && $h !== '' ) {
+                $hosts[] = strtolower( $h );
+            }
+        }
+    }
+    return $hosts;
+}
+
+/**
+ * Best-effort, non-blocking report of unknown external script hosts to the APC
+ * platform (POST /api/v1/widget/unknown-scripts). Deduplicated two ways: the
+ * caller passes already-unique hosts, and a 12h transient suppresses hosts we
+ * have already reported so cached-miss pageviews don't re-POST the same host.
+ */
+function pgcc_report_unknown_hosts( array $hosts ) {
+    $hosts = array_values( array_unique( array_filter( array_map( 'strtolower', $hosts ) ) ) );
+    if ( empty( $hosts ) ) {
+        return;
+    }
+
+    $seen = get_transient( 'pgcc_reported_unknown_hosts' );
+    if ( ! is_array( $seen ) ) {
+        $seen = array();
+    }
+    $new = array_values( array_diff( $hosts, $seen ) );
+    if ( empty( $new ) ) {
+        return; // every host already reported recently
+    }
+
+    $platform = get_option( 'pgcc_platform_url', PGCC_DEFAULT_PLATFORM_URL );
+    $key      = get_option( 'pgcc_widget_key', '' );
+    if ( empty( $platform ) || empty( $key ) ) {
+        return;
+    }
+
+    wp_remote_post(
+        rtrim( $platform, '/' ) . '/api/v1/widget/unknown-scripts',
+        array(
+            'timeout'  => 0.01,   // fire-and-forget
+            'blocking' => false,  // never delay the page render
+            'headers'  => array( 'Content-Type' => 'application/json' ),
+            'body'     => wp_json_encode(
+                array(
+                    'widgetKey' => $key,
+                    'hosts'     => array_slice( $new, 0, 50 ),
+                )
+            ),
+        )
+    );
+
+    // Remember what we reported (cap the list so the transient can't grow
+    // unbounded on a site with many distinct third-party hosts).
+    $merged = array_slice( array_merge( $seen, $new ), -500 );
+    set_transient( 'pgcc_reported_unknown_hosts', $merged, 12 * HOUR_IN_SECONDS );
+}
+
+// ---------------------------------------------------------------------------
+// Full-page-cache compatibility — detect, warn, and purge-on-save
+// ---------------------------------------------------------------------------
+
+/**
+ * Names of detected full-page cache plugins that can serve pre-rewrite HTML.
+ *
+ * Detection is belt-and-suspenders: constant/function probes AND an
+ * is_plugin_active() check on the known plugin file path. The constant probes
+ * alone MISSED an active W3 Total Cache on a live site (its constants/functions
+ * were not defined at admin_notices time), which let stale pre-rewrite HTML
+ * keep serving without any warning — so the active-plugin path is the reliable
+ * backstop.
+ */
+function pgcc_detect_cache_plugins() {
+    $found = array();
+
+    if ( defined( 'WP_ROCKET_VERSION' ) || function_exists( 'rocket_clean_domain' )
+        || pgcc_is_plugin_active( 'wp-rocket/wp-rocket.php' ) ) {
+        $found[] = 'WP Rocket';
+    }
+    if ( defined( 'W3TC' ) || defined( 'W3TC_VERSION' ) || function_exists( 'w3tc_flush_all' )
+        || pgcc_is_plugin_active( 'w3-total-cache/w3-total-cache.php' ) ) {
+        $found[] = 'W3 Total Cache';
+    }
+    if ( defined( 'LSCWP_V' ) || defined( 'LSCWP_VERSION' )
+        || pgcc_is_plugin_active( 'litespeed-cache/litespeed-cache.php' ) ) {
+        $found[] = 'LiteSpeed Cache';
+    }
+    if ( defined( 'WPCACHEHOME' ) || function_exists( 'wp_cache_clear_cache' )
+        || pgcc_is_plugin_active( 'wp-super-cache/wp-cache.php' ) ) {
+        $found[] = 'WP Super Cache';
+    }
+    if ( defined( 'WPFC_MAIN_PATH' ) || function_exists( 'wpfc_clear_all_cache' )
+        || pgcc_is_plugin_active( 'wp-fastest-cache/wpFastestCache.php' ) ) {
+        $found[] = 'WP Fastest Cache';
+    }
+    return array_values( array_unique( $found ) );
+}
+
+/** is_plugin_active() wrapper that loads the admin plugin API if needed. */
+function pgcc_is_plugin_active( $plugin_file ) {
+    if ( ! function_exists( 'is_plugin_active' ) ) {
+        require_once ABSPATH . 'wp-admin/includes/plugin.php';
+    }
+    return is_plugin_active( $plugin_file );
+}
+
+/** Best-effort purge of every known cache we can reach. */
+function pgcc_purge_known_caches() {
+    if ( function_exists( 'rocket_clean_domain' ) ) {
+        rocket_clean_domain();
+    }
+    if ( function_exists( 'w3tc_flush_all' ) ) {
+        w3tc_flush_all();
+    }
+    if ( function_exists( 'wp_cache_clear_cache' ) ) {
+        wp_cache_clear_cache();
+    }
+    if ( function_exists( 'wpfc_clear_all_cache' ) ) {
+        wpfc_clear_all_cache();
+    }
+    // LiteSpeed listens on this action.
+    do_action( 'litespeed_purge_all' );
+}
+
+// Purge known caches whenever the operator (re)configures the plugin so a stale,
+// pre-rewrite cached copy cannot keep serving raw tracker tags.
+add_action( 'update_option_pgcc_widget_key', 'pgcc_purge_known_caches', 10, 0 );
+add_action( 'add_option_pgcc_widget_key', 'pgcc_purge_known_caches', 10, 0 );
+add_action( 'update_option_pgcc_gcm_enabled', 'pgcc_purge_known_caches', 10, 0 );
+
+// LOUD guardrail: the neutralizer buffer and the banner injection BOTH bail when
+// the widget key is empty (see pgcc_maybe_start_buffer / pgcc_inject_widget_snippet),
+// so an installed-but-unconfigured plugin silently protects nothing. Make that
+// impossible to miss with a persistent error notice until a key is entered.
+add_action( 'admin_notices', 'pgcc_missing_key_notice' );
+function pgcc_missing_key_notice() {
+    if ( ! current_user_can( 'manage_options' ) ) {
+        return;
+    }
+    if ( ! pgcc_is_plugin_screen() ) {
+        return; // Guideline 11 — only speak on our own screens
+    }
+    if ( '' !== get_option( 'pgcc_widget_key', '' ) ) {
+        return; // key set — nothing to warn about
+    }
+    $settings_url = admin_url( 'options-general.php?page=puregrace-consent-connector' );
+    echo '<div class="notice notice-error"><p><strong>PureGrace Consent Connector: tracker blocking is OFF.</strong> '
+        . 'This plugin is active but has no Widget Key, so it is not blocking any trackers or showing the '
+        . 'consent banner yet. <a href="' . esc_url( $settings_url ) . '">Enter your Widget Key</a> '
+        . '(from your AI Privacy Center dashboard → Website Settings) to turn protection on.</p></div>';
+}
+
+// Guardrail: Google Consent Mode EXEMPTS Google tags from server-side blocking.
+// That is the correct choice only for operators who deliberately run Consent Mode
+// Advanced; for everyone else it silently lets GA/Ads tags through and is the most
+// common reason a compliance scan still flags Google after installing the plugin.
+// Warn whenever the box is checked so the trade-off is a conscious choice.
+add_action( 'admin_notices', 'pgcc_gcm_exemption_notice' );
+function pgcc_gcm_exemption_notice() {
+    if ( ! current_user_can( 'manage_options' ) ) {
+        return;
+    }
+    if ( ! pgcc_is_plugin_screen() ) {
+        return; // Guideline 11 — only speak on our own screens
+    }
+    if ( '' === get_option( 'pgcc_widget_key', '' ) ) {
+        return; // the missing-key notice already covers this case
+    }
+    if ( '1' !== get_option( 'pgcc_gcm_enabled', '' ) ) {
+        return; // box unchecked — Google tags ARE being blocked; nothing to warn
+    }
+    $settings_url = admin_url( 'options-general.php?page=puregrace-consent-connector' );
+    echo '<div class="notice notice-warning is-dismissible"><p><strong>PureGrace Consent Connector:</strong> "Google Consent Mode" is '
+        . 'turned ON, so Google Analytics / Ads / Tag Manager tags are <strong>left in place</strong> (Consent '
+        . 'Mode governs them) and are NOT hard-blocked by this plugin. If your compliance scan still flags '
+        . 'Google tags firing before consent, <a href="' . esc_url( $settings_url ) . '">uncheck "Google '
+        . 'Consent Mode"</a> so they are blocked like any other tracker.</p></div>';
+}
+
+// Admin notice when an incompatible full-page cache is active.
+add_action( 'admin_notices', 'pgcc_cache_compat_notice' );
+function pgcc_cache_compat_notice() {
+    if ( ! current_user_can( 'manage_options' ) ) {
+        return;
+    }
+    if ( ! pgcc_is_plugin_screen() ) {
+        return; // Guideline 11 — only speak on our own screens
+    }
+    if ( '' === get_option( 'pgcc_widget_key', '' ) ) {
+        return;
+    }
+    $caches = pgcc_detect_cache_plugins();
+    if ( empty( $caches ) ) {
+        return;
+    }
+    echo '<div class="notice notice-warning is-dismissible"><p><strong>PureGrace Consent Connector:</strong> A full-page cache plugin ('
+        . esc_html( implode( ', ', $caches ) )
+        . ') is active. Server-side tracker neutralization runs while the page is generated, so you must '
+        . '<strong>purge your full-page cache now</strong> and then verify in a logged-out / private window '
+        . 'that hardcoded tracker scripts are neutralized. A page cached before this plugin was active can '
+        . 'otherwise keep serving raw tracker tags to visitors even though it looks correct to you as an admin.</p></div>';
+}
+
+// ---------------------------------------------------------------------------
+// NOTE ON POLICY DELIVERY
+// ---------------------------------------------------------------------------
+//
+// Versions up to 1.5.2 registered a custom REST route (apc/v1/push-policy) that
+// created and published pages from a posted payload. It was superseded by the
+// platform writing policy pages through WordPress core's own REST API
+// (/wp-json/wp/v2/pages) with an Application Password, which applies core's
+// per-post capability checks instead of a plugin-level one. The custom route was
+// therefore dead code guarding a page-publishing surface with a single broad
+// capability check, and it was removed in 1.6.0. Do not reintroduce it: use core
+// endpoints so capability and object-level checks stay in core's hands.
