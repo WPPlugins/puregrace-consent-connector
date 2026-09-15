@@ -3,7 +3,7 @@
  * Plugin Name: PureGrace Consent Connector for AI Privacy Center
  * Plugin URI: https://aiprivacycenter.com/wordpress-cookie-consent/
  * Description: Blocks hardcoded trackers server-side before the browser parses them, and connects your site to the AI Privacy Center consent platform (a service by Pure Grace AI, LLC).
- * Version: 1.6.3
+ * Version: 1.6.4
  * Requires at least: 5.8
  * Requires PHP: 7.4
  * Author: Pure Grace AI, LLC
@@ -41,7 +41,7 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
-define( 'PGCC_VERSION', '1.6.3' );
+define( 'PGCC_VERSION', '1.6.4' );
 define( 'PGCC_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 
 // Production defaults. Centralized so the settings form, the wp_head injection,
@@ -214,6 +214,36 @@ function pgcc_sanitize_widget_key( $key ) {
     return $key;
 }
 
+/**
+ * Short, numbered "what to do next" panel. Shown only while the plugin is
+ * unconfigured: once a Widget Key is saved there is nothing left to instruct,
+ * and a permanent banner on a working install is just noise.
+ */
+function pgcc_render_getting_started() {
+    if ( '' !== get_option( 'pgcc_widget_key', '' ) ) {
+        return;
+    }
+    ?>
+    <div class="card" style="max-width:780px;padding:4px 20px 12px;">
+        <h2 style="margin-top:14px;">Getting started</h2>
+        <p>This plugin connects this site to your AI Privacy Center account. Four steps, once:</p>
+        <ol style="margin-left:18px;">
+            <li><strong>Copy your Widget Key.</strong>
+                <a href="<?php echo esc_url( pgcc_dashboard_url( 'install' ) ); ?>" target="_blank" rel="noopener">Open your AI Privacy Center dashboard</a>
+                and copy the key shown for this website. Each site has its own key.</li>
+            <li><strong>Paste it below and save.</strong> Nothing is blocked and no banner is shown until a key is saved.</li>
+            <li><strong>If this site already shows the consent banner another way</strong> &mdash; a theme option, or a
+                snippet plugin such as WPCode &mdash; untick <em>Inject the consent banner</em> below, or visitors will see two.</li>
+            <li><strong>Purge your page cache, then check.</strong> Use <em>Verify configuration</em> at the bottom of this
+                page, then load your site in a private window &mdash; a page cached before the plugin was active can keep
+                serving unblocked tracker tags to visitors even though it looks right to you.</li>
+        </ol>
+        <p class="description">No account yet? See
+            <a href="https://aiprivacycenter.com/wordpress-cookie-consent/" target="_blank" rel="noopener">aiprivacycenter.com</a>.</p>
+    </div>
+    <?php
+}
+
 function pgcc_render_settings_page() {
     if ( ! current_user_can( 'manage_options' ) ) {
         return;
@@ -221,6 +251,7 @@ function pgcc_render_settings_page() {
     ?>
     <div class="wrap">
         <h1>PureGrace Consent Connector</h1>
+        <?php pgcc_render_getting_started(); ?>
         <form method="post" action="options.php">
             <?php settings_fields( 'pgcc_settings' ); ?>
             <table class="form-table">
@@ -230,7 +261,9 @@ function pgcc_render_settings_page() {
                         <input type="text" id="pgcc_widget_key" name="pgcc_widget_key"
                                value="<?php echo esc_attr( get_option( 'pgcc_widget_key', '' ) ); ?>"
                                class="regular-text" placeholder="wk_abc123..." />
-                        <p class="description">Your AI Privacy Center widget key. Found in your AI Privacy Center dashboard under Website Settings.</p>
+                        <p class="description">Your AI Privacy Center widget key &mdash;
+                            <a href="<?php echo esc_url( pgcc_dashboard_url( 'install' ) ); ?>" target="_blank" rel="noopener">find it in your dashboard</a>,
+                            under Install (or Websites) for this site.</p>
                     </td>
                 </tr>
                 <tr>
@@ -641,6 +674,24 @@ function pgcc_detect_cache_plugins() {
 }
 
 /**
+ * URL of a page in the operator's AI Privacy Center account. Built from the
+ * stored Platform URL rather than the constant so a site pointed at a different
+ * host still links to the right place.
+ */
+function pgcc_dashboard_url( $path = '' ) {
+    $base = rtrim( get_option( 'pgcc_platform_url', PGCC_DEFAULT_PLATFORM_URL ), '/' );
+    return $base . '/' . ltrim( $path, '/' );
+}
+
+/** Settings link on the plugin's own row of the Plugins screen. */
+add_filter( 'plugin_action_links_' . plugin_basename( __FILE__ ), 'pgcc_plugin_action_links' );
+function pgcc_plugin_action_links( $links ) {
+    $settings = '<a href="' . esc_url( admin_url( 'options-general.php?page=puregrace-consent-connector' ) ) . '">Settings</a>';
+    array_unshift( $links, $settings );
+    return $links;
+}
+
+/**
  * Whether the superseded "AI Privacy Center" plugin (1.5.x and earlier) is
  * still active on this site.
  *
@@ -717,7 +768,8 @@ function pgcc_missing_key_notice() {
     echo '<div class="notice notice-error"><p><strong>PureGrace Consent Connector: tracker blocking is OFF.</strong> '
         . 'This plugin is active but has no Widget Key, so it is not blocking any trackers or showing the '
         . 'consent banner yet. <a href="' . esc_url( $settings_url ) . '">Enter your Widget Key</a> '
-        . '(from your AI Privacy Center dashboard → Website Settings) to turn protection on.</p></div>';
+        . 'to turn protection on &mdash; you can '
+        . '<a href="' . esc_url( pgcc_dashboard_url( 'install' ) ) . '" target="_blank" rel="noopener">copy it from your AI Privacy Center dashboard</a>.</p></div>';
 }
 
 // LOUD guardrail: the old plugin under its previous name is still active, so

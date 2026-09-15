@@ -4,7 +4,7 @@ Tags: cookie consent, gdpr, ccpa, cookie banner, privacy policy
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.6.3
+Stable tag: 1.6.4
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -104,6 +104,12 @@ No plugin can. AI Privacy Center provides tools and records to help you meet you
 
 == Changelog ==
 
+= 1.6.4 =
+* Added a Settings link on the plugin's row of the Plugins screen. There was previously no visible route from activating the plugin to configuring it.
+* Added a short numbered "Getting started" panel to the settings screen, shown only while no Widget Key is saved.
+* The Widget Key field and the "no Widget Key" notice now link straight to the dashboard page the key is copied from, instead of describing where to look.
+* No change to blocking, the banner, or any stored setting.
+
 = 1.6.3 =
 * Fixed: a site that still had the plugin's predecessor ("AI Privacy Center", version 1.5.x and earlier) active alongside this one showed visitors two consent banners. The folder name changed when the plugin was renamed, so WordPress keeps both installed instead of upgrading one to the other. This plugin now detects the older one and does not load its banner until the older one is removed, and says so on its settings screen and the Plugins screen.
 * Server-side tracker blocking is deliberately not affected by that check and keeps running in both plugins: the rewrite is idempotent, and this version blocks inline scripts, tracking pixels and iframe embeds that 1.5.x did not.
@@ -145,6 +151,9 @@ No plugin can. AI Privacy Center provides tools and records to help you meet you
 * Dead-URL default fixes.
 
 == Upgrade Notice ==
+
+= 1.6.4 =
+Setup guidance only: a Settings link on the Plugins screen, a getting-started panel, and direct links to where your Widget Key lives. No behavior change.
 
 = 1.6.3 =
 Fixes double consent banners on sites that still have the older "AI Privacy Center" plugin active. If you see the new notice telling you to delete that plugin, do -- your settings have already been copied across.
