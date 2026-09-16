@@ -4,7 +4,7 @@ Tags: cookie consent, gdpr, ccpa, cookie banner, privacy policy
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.6.5
+Stable tag: 1.6.6
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -69,11 +69,12 @@ Once a key is saved, these requests happen:
 
 == Installation ==
 
-1. Install the plugin through the WordPress Plugins screen, or upload the plugin files to `/wp-content/plugins/puregrace-consent-connector`.
-2. Activate the plugin through the **Plugins** screen in WordPress.
-3. Create an account at https://aiprivacycenter.com and copy your **Widget Key** from the dashboard (Website Settings).
-4. Go to **Settings → Consent Connector**, paste your Widget Key, and save.
-5. If you use a caching plugin, purge your cache and confirm the banner appears and trackers are blocked **while logged out**.
+1. In WordPress go to **Plugins → Add New**, search for **PureGrace Consent Connector**, then **Install Now** and **Activate**. You can instead upload the plugin folder to `/wp-content/plugins/puregrace-consent-connector`, but installing from the directory means updates arrive automatically.
+2. Create an account at https://aiprivacycenter.com if you do not have one, and copy the **Widget Key** for this website from your dashboard. Each website has its own key.
+3. Go to **Settings → AI Privacy Center** — there is also a **Settings** link on the plugin's own row of the Plugins screen — paste the Widget Key and save. Nothing is blocked and no banner is shown until a key is saved.
+4. If this site already loads the AI Privacy Center banner another way, such as a theme option or a snippet plugin like WPCode, untick **Inject the consent banner** or visitors will see two.
+5. Leave **Google Consent Mode** unticked unless you deliberately run Consent Mode. When it is ticked, Google tags are exempted from the server-side blocking and are governed by Consent Mode instead.
+6. Purge any page cache, then use **Verify configuration** on the settings screen and load your site **in a private window**. A page cached before the plugin was active can keep serving unblocked tracker tags to visitors even though it looks correct to you as an admin.
 
 == Frequently Asked Questions ==
 
@@ -103,6 +104,10 @@ No plugin can. AI Privacy Center provides tools and records to help you meet you
 4. The AI Privacy Center dashboard - plan, connected sites, open privacy requests and setup status.
 
 == Changelog ==
+
+= 1.6.6 =
+* readme correction only, no code change. The Installation steps still sent people to "Settings → Consent Connector", which was renamed in 1.6.5, and said nothing about the two settings that most often go wrong on a first install.
+* Installation now covers installing from the directory, the Settings link added in 1.6.4, the second-banner case, when to leave Google Consent Mode off, and why a cached page must be checked logged out.
 
 = 1.6.5 =
 * The Settings submenu entry is now labelled "AI Privacy Center" instead of "Consent Connector". The old label carried none of the service name, so operators scanning the Settings menu for the product they signed up for did not find it. Nothing else changed: the page, its URL and all settings are the same.
@@ -154,6 +159,9 @@ No plugin can. AI Privacy Center provides tools and records to help you meet you
 * Dead-URL default fixes.
 
 == Upgrade Notice ==
+
+= 1.6.6 =
+Documentation only — no code change.
 
 = 1.6.5 =
 The settings page now appears under Settings as "AI Privacy Center" rather than "Consent Connector". Same page, easier to find.
