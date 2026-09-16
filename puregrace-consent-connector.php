@@ -3,7 +3,7 @@
  * Plugin Name: PureGrace Consent Connector for AI Privacy Center
  * Plugin URI: https://aiprivacycenter.com/wordpress-cookie-consent/
  * Description: Blocks hardcoded trackers server-side before the browser parses them, and connects your site to the AI Privacy Center consent platform (a service by Pure Grace AI, LLC).
- * Version: 1.6.6
+ * Version: 1.7.0
  * Requires at least: 5.8
  * Requires PHP: 7.4
  * Author: Pure Grace AI, LLC
@@ -41,7 +41,7 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
-define( 'PGCC_VERSION', '1.6.6' );
+define( 'PGCC_VERSION', '1.7.0' );
 define( 'PGCC_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 
 // Production defaults. Centralized so the settings form, the wp_head injection,
@@ -219,6 +219,51 @@ function pgcc_sanitize_widget_key( $key ) {
 }
 
 /**
+ * Links into the operator's AI Privacy Center account.
+ *
+ * The plugin is a connector: everything it is worth paying for -- scan findings,
+ * privacy requests, generated documents, script classification -- lives in the
+ * platform, and until now the settings screen was a dead end that never pointed
+ * at any of it. Labels and paths below are copied from the dashboard's own
+ * navigation (apps/dashboard/src/components/Layout.tsx) so a client reads the
+ * same words in both places.
+ *
+ * Shown only once a Widget Key is saved; before that the getting-started panel
+ * is the thing that should have their attention.
+ */
+function pgcc_dashboard_links() {
+    return array(
+        array( 'websites',        'Websites & scans',          'Scan results, cookies found, and the widget key for each site.' ),
+        array( 'watch',           'Compliance Watch',          'What needs attention right now -- trackers firing before consent, score drops, new cookies.' ),
+        array( 'privacy-requests','Privacy Requests',          'Incoming data subject requests, with the response deadline for each state.' ),
+        array( 'documents',       'Documents',                 'Privacy notice, cookie notice and DPA -- generated, versioned and attorney-reviewed.' ),
+        array( 'reconciliation',  'Blocked scripts & vendors', 'Scripts the scanner could not classify, waiting for a decision.' ),
+    );
+}
+
+function pgcc_render_dashboard_panel() {
+    if ( '' === get_option( 'pgcc_widget_key', '' ) ) {
+        return;
+    }
+    ?>
+    <hr style="margin:26px 0 18px;" />
+    <h2>Your AI Privacy Center</h2>
+    <p class="description" style="margin-bottom:10px;">
+        This plugin handles the banner and the server-side blocking. Everything else happens in your
+        account &mdash; these open in a new tab.
+    </p>
+    <ul style="margin:0 0 4px;">
+        <?php foreach ( pgcc_dashboard_links() as $link ) : ?>
+            <li style="margin-bottom:8px;">
+                <a href="<?php echo esc_url( pgcc_dashboard_url( $link[0] ) ); ?>" target="_blank" rel="noopener"><strong><?php echo esc_html( $link[1] ); ?></strong></a>
+                <span class="description">&mdash; <?php echo esc_html( $link[2] ); ?></span>
+            </li>
+        <?php endforeach; ?>
+    </ul>
+    <?php
+}
+
+/**
  * Short, numbered "what to do next" panel. Shown only while the plugin is
  * unconfigured: once a Widget Key is saved there is nothing left to instruct,
  * and a permanent banner on a working install is just noise.
@@ -329,6 +374,7 @@ function pgcc_render_settings_page() {
             <button type="button" class="button" id="pgcc-verify-btn">Verify configuration</button>
             <span id="pgcc-verify-result" style="margin-left:8px;"></span>
         </p>
+        <?php pgcc_render_dashboard_panel(); ?>
     </div>
     <?php
 }

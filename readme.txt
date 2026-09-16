@@ -4,7 +4,7 @@ Tags: cookie consent, gdpr, ccpa, cookie banner, privacy policy
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.6.6
+Stable tag: 1.7.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -105,6 +105,11 @@ No plugin can. AI Privacy Center provides tools and records to help you meet you
 
 == Changelog ==
 
+= 1.7.0 =
+* Added a "Your AI Privacy Center" panel to the settings screen, linking to the parts of your account this plugin does not handle: websites and scan results, Compliance Watch, privacy requests, generated documents, and unclassified scripts awaiting a decision. The settings screen previously gave no route to any of them.
+* No new network requests: these are ordinary links, built from the Platform URL already configured on this screen. The plugin makes exactly the same requests as before.
+* Shown only once a Widget Key is saved.
+
 = 1.6.6 =
 * readme correction only, no code change. The Installation steps still sent people to "Settings → Consent Connector", which was renamed in 1.6.5, and said nothing about the two settings that most often go wrong on a first install.
 * Installation now covers installing from the directory, the Settings link added in 1.6.4, the second-banner case, when to leave Google Consent Mode off, and why a cached page must be checked logged out.
@@ -159,6 +164,9 @@ No plugin can. AI Privacy Center provides tools and records to help you meet you
 * Dead-URL default fixes.
 
 == Upgrade Notice ==
+
+= 1.7.0 =
+Adds links from the settings screen into your AI Privacy Center account. No behavior change and no new network requests.
 
 = 1.6.6 =
 Documentation only — no code change.
