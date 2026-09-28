@@ -3,7 +3,7 @@
  * Plugin Name: PureGrace Consent Connector for AI Privacy Center
  * Plugin URI: https://aiprivacycenter.com/wordpress-cookie-consent/
  * Description: Blocks hardcoded trackers server-side before the browser parses them, and connects your site to the AI Privacy Center consent platform (a service by Pure Grace AI, LLC).
- * Version: 1.7.0
+ * Version: 1.7.1
  * Requires at least: 5.8
  * Requires PHP: 7.4
  * Author: Pure Grace AI, LLC
@@ -187,6 +187,28 @@ function pgcc_register_settings() {
         'type'              => 'boolean',
         'sanitize_callback' => 'pgcc_sanitize_bool',
     ) );
+    register_setting( 'pgcc_settings', 'pgcc_show_credit', array(
+        'type'              => 'boolean',
+        'sanitize_callback' => 'pgcc_sanitize_bool',
+    ) );
+}
+
+/**
+ * Whether to show the "Powered by AI Privacy Center" credit in the banner.
+ *
+ * DEFAULTS TO OFF, and must stay that way. Plugin directory guideline 10:
+ * "All 'Powered By' or credit displays and links included in the plugin code
+ * must be optional and default to *not* show on users' front-facing websites",
+ * and "Users must opt-in to displaying any and all credits and links via
+ * clearly stated and understandable choices". A plugin may also not "require
+ * credit or links be displayed in order to function" -- so the banner works
+ * identically either way.
+ *
+ * Note the asymmetry with pgcc_should_inject_banner(), which defaults ON:
+ * that one is the plugin's function, this one is our advertising.
+ */
+function pgcc_should_show_credit() {
+    return '1' === get_option( 'pgcc_show_credit', '' );
 }
 
 /**
@@ -348,6 +370,20 @@ function pgcc_render_settings_page() {
                     </td>
                 </tr>
                 <tr>
+                    <th scope="row">Attribution</th>
+                    <td>
+                        <label>
+                            <input type="checkbox" id="pgcc_show_credit" name="pgcc_show_credit" value="1"
+                                   <?php checked( pgcc_should_show_credit() ); ?> />
+                            Show &ldquo;Powered by AI Privacy Center&rdquo; in the banner
+                        </label>
+                        <p class="description">Off by default. Ticking this adds a small credit line with a
+                        link to aiprivacycenter.com at the bottom of the consent banner, visible to your
+                        visitors. The banner works exactly the same either way &mdash; nothing is gated on
+                        this.</p>
+                    </td>
+                </tr>
+                <tr>
                     <th scope="row">Google Consent Mode</th>
                     <td>
                         <label>
@@ -500,7 +536,17 @@ function pgcc_add_widget_key_attribute( $tag, $handle ) {
     if ( empty( $widget_key ) ) {
         return $tag;
     }
-    return str_replace( ' src=', ' data-apc-key="' . esc_attr( $widget_key ) . '" src=', $tag );
+    $attrs = ' data-apc-key="' . esc_attr( $widget_key ) . '"';
+
+    // Suppress the "Powered by" credit unless the site owner opted in. The
+    // widget core reads data-apc-credit="0" off any script tag and omits the
+    // credit; absent the attribute it renders, which is what a hand-pasted
+    // snippet install (not governed by the plugin directory) still does.
+    if ( ! pgcc_should_show_credit() ) {
+        $attrs .= ' data-apc-credit="0"';
+    }
+
+    return str_replace( ' src=', $attrs . ' src=', $tag );
 }
 
 // ---------------------------------------------------------------------------

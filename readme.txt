@@ -4,7 +4,7 @@ Tags: cookie consent, gdpr, ccpa, cookie banner, privacy policy
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.7.0
+Stable tag: 1.7.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -104,6 +104,11 @@ No plugin can. AI Privacy Center provides tools and records to help you meet you
 4. The AI Privacy Center dashboard - plan, connected sites, open privacy requests and setup status.
 
 == Changelog ==
+
+= 1.7.1 =
+* The "Powered by AI Privacy Center" credit in the consent banner is now OFF by default and opt-in, under a new Attribution setting. Previous versions showed it on every install with no way to remove it, which does not meet plugin directory guideline 10 ("credit displays and links must be optional and default to not show on users' front-facing websites"). The banner is not gated on the setting and behaves identically either way.
+* The credit link, when a site owner does switch it on, is now marked rel="nofollow".
+* No new network requests, no change to what the plugin sends or when.
 
 = 1.7.0 =
 * Added a "Your AI Privacy Center" panel to the settings screen, linking to the parts of your account this plugin does not handle: websites and scan results, Compliance Watch, privacy requests, generated documents, and unclassified scripts awaiting a decision. The settings screen previously gave no route to any of them.
