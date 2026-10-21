@@ -1,0 +1,328 @@
+<?php
+/**
+ * PureGrace Consent Connector — Accessibility Monitor: server-side fix rules (Bucket B).
+ *
+ * Theme and plugin issues (missing alt on the header logo, icon links with no
+ * name, iframes with no title, missing lang, no skip link, low-contrast theme
+ * text, unlabeled form fields) live in markup the site owner does not edit.
+ * This file applies approved fixes to the HTML the server sends — inside the
+ * plugin's existing output buffer, after the tracker neutralizer — so the fix
+ * is in the document itself, not a client-side script. It is NOT an overlay:
+ * nothing runs in the visitor's browser, and a rule only ever
+ *   (a) sets a whitelisted attribute on elements matching a stable signature,
+ *   (b) injects a small, validated CSS block, or
+ *   (c) inserts a skip link as the first focusable element.
+ * Parent theme files are never touched; theme updates do not remove rules.
+ *
+ * Storage: option `pgcc_a11y_rules` (array of rules). REST, authenticated with
+ * the site's application password (manage_options):
+ *   GET    /wp-json/pgcc/v1/a11y/rules
+ *   POST   /wp-json/pgcc/v1/a11y/rules          { op, match?, attr?, value?, css? } → { success, ruleId }
+ *   DELETE /wp-json/pgcc/v1/a11y/rules/{id}     → { success }
+ * Every change purges the known page caches (same helper the neutralizer uses).
+ */
+
+if ( ! defined( 'ABSPATH' ) ) {
+    exit;
+}
+
+class PGCC_A11y_Rules {
+
+    const OPTION   = 'pgcc_a11y_rules';
+    const MAX      = 200;
+    const ATTRS    = array( 'alt', 'aria-label', 'aria-labelledby', 'aria-hidden', 'title', 'role', 'lang', 'tabindex', 'aria-describedby' );
+    const CSS_PROPS = array( 'color', 'background-color', 'outline', 'outline-offset', 'outline-color', 'outline-width', 'outline-style', 'text-decoration', 'font-size', 'min-width', 'min-height', 'padding', 'line-height', 'opacity', 'box-shadow' );
+
+    public static function rules() {
+        $r = get_option( self::OPTION, array() );
+        return is_array( $r ) ? $r : array();
+    }
+
+    /** Validate a rule from the API. Returns the clean rule or a WP_Error. */
+    public static function validate( array $in ) {
+        $op = isset( $in['op'] ) ? (string) $in['op'] : '';
+        if ( ! in_array( $op, array( 'set_attr', 'css', 'skip_link' ), true ) ) {
+            return new WP_Error( 'bad_op', 'Unknown rule op.', array( 'status' => 400 ) );
+        }
+        $rule = array( 'op' => $op );
+        if ( 'set_attr' === $op ) {
+            $m = isset( $in['match'] ) && is_array( $in['match'] ) ? $in['match'] : array();
+            $tag = isset( $m['tag'] ) ? strtolower( preg_replace( '/[^a-z0-9]/i', '', (string) $m['tag'] ) ) : '';
+            if ( '' === $tag ) {
+                return new WP_Error( 'bad_match', 'match.tag is required.', array( 'status' => 400 ) );
+            }
+            $match = array( 'tag' => $tag );
+            foreach ( array( 'id', 'href', 'src', 'name' ) as $k ) {
+                if ( ! empty( $m[ $k ] ) ) {
+                    $match[ $k ] = substr( (string) $m[ $k ], 0, 500 );
+                }
+            }
+            if ( ! empty( $m['class'] ) ) {
+                $tokens = preg_split( '/\s+/', trim( (string) $m['class'] ) );
+                $tokens = array_values( array_filter( array_map( 'sanitize_html_class', $tokens ) ) );
+                if ( $tokens ) {
+                    $match['class'] = array_slice( $tokens, 0, 12 );
+                }
+            }
+            // The html element needs no signature; everything else needs at least one.
+            if ( 'html' !== $tag && count( $match ) < 2 ) {
+                return new WP_Error( 'bad_match', 'A set_attr rule needs an id, class, href, src or name to match on.', array( 'status' => 400 ) );
+            }
+            $attr = isset( $in['attr'] ) ? strtolower( (string) $in['attr'] ) : '';
+            if ( ! in_array( $attr, self::ATTRS, true ) ) {
+                return new WP_Error( 'bad_attr', 'Attribute not allowed.', array( 'status' => 400 ) );
+            }
+            $value = isset( $in['value'] ) ? (string) $in['value'] : '';
+            $value = wp_strip_all_tags( $value );
+            if ( strlen( $value ) > 300 ) {
+                return new WP_Error( 'bad_value', 'Value too long.', array( 'status' => 400 ) );
+            }
+            if ( 'tabindex' === $attr && ! preg_match( '/^-?\d{1,2}$/', $value ) ) {
+                return new WP_Error( 'bad_value', 'tabindex must be a small integer.', array( 'status' => 400 ) );
+            }
+            if ( 'lang' === $attr && ! preg_match( '/^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/', $value ) ) {
+                return new WP_Error( 'bad_value', 'lang must be a BCP 47 tag.', array( 'status' => 400 ) );
+            }
+            $rule['match'] = $match;
+            $rule['attr']  = $attr;
+            $rule['value'] = $value;
+        } elseif ( 'css' === $op ) {
+            $css = isset( $in['css'] ) ? (string) $in['css'] : '';
+            $clean = self::validate_css( $css );
+            if ( is_wp_error( $clean ) ) {
+                return $clean;
+            }
+            $rule['css'] = $clean;
+        } else {
+            $rule['text'] = isset( $in['text'] ) ? substr( wp_strip_all_tags( (string) $in['text'] ), 0, 60 ) : 'Skip to content';
+        }
+        $rule['id']      = 'r_' . wp_generate_password( 12, false, false );
+        $rule['enabled'] = true;
+        $rule['created'] = gmdate( 'c' );
+        return $rule;
+    }
+
+    /** One or more `selector { prop: value; … }` blocks; whitelisted props, safe values only. */
+    public static function validate_css( $css ) {
+        if ( strlen( $css ) > 4000 ) {
+            return new WP_Error( 'bad_css', 'CSS too long.', array( 'status' => 400 ) );
+        }
+        if ( ! preg_match_all( '/([^{}]{1,300})\{([^{}]{1,1000})\}/', $css, $blocks, PREG_SET_ORDER ) ) {
+            return new WP_Error( 'bad_css', 'No CSS rule found.', array( 'status' => 400 ) );
+        }
+        $out = array();
+        foreach ( $blocks as $b ) {
+            $sel = trim( $b[1] );
+            if ( '' === $sel || preg_match( '/[<>"\'\\\\]|@|url\(|expression|javascript/i', $sel ) ) {
+                return new WP_Error( 'bad_css', 'Selector not allowed.', array( 'status' => 400 ) );
+            }
+            $decls = array();
+            foreach ( explode( ';', $b[2] ) as $d ) {
+                $d = trim( $d );
+                if ( '' === $d ) {
+                    continue;
+                }
+                if ( ! preg_match( '/^([a-z-]+)\s*:\s*([#\w\s().,%\/-]+?)\s*(!important)?$/i', $d, $m ) ) {
+                    return new WP_Error( 'bad_css', 'Declaration not allowed: ' . substr( $d, 0, 60 ), array( 'status' => 400 ) );
+                }
+                $prop = strtolower( $m[1] );
+                if ( ! in_array( $prop, self::CSS_PROPS, true ) ) {
+                    return new WP_Error( 'bad_css', 'Property not allowed: ' . $prop, array( 'status' => 400 ) );
+                }
+                $decls[] = $prop . ': ' . trim( $m[2] ) . ' !important';
+            }
+            if ( ! $decls ) {
+                return new WP_Error( 'bad_css', 'Empty rule.', array( 'status' => 400 ) );
+            }
+            $out[] = $sel . ' { ' . implode( '; ', $decls ) . '; }';
+        }
+        return implode( "\n", $out );
+    }
+
+    // ---- Apply to a captured document ------------------------------------
+
+    public static function apply( $html ) {
+        $rules = self::rules();
+        if ( ! $rules || ! is_string( $html ) || '' === $html ) {
+            return $html;
+        }
+        $css = array();
+        foreach ( $rules as $r ) {
+            if ( empty( $r['enabled'] ) ) {
+                continue;
+            }
+            try {
+                if ( 'set_attr' === $r['op'] ) {
+                    $html = self::apply_set_attr( $html, $r );
+                } elseif ( 'css' === $r['op'] ) {
+                    $css[] = '/* ' . $r['id'] . ' */ ' . $r['css'];
+                } elseif ( 'skip_link' === $r['op'] ) {
+                    $html = self::apply_skip_link( $html, $r );
+                }
+            } catch ( Throwable $e ) {
+                // A rule must never break the page.
+                continue;
+            }
+        }
+        if ( $css ) {
+            $block = "\n<style id=\"pgcc-a11y-rules\">\n" . implode( "\n", $css ) . "\n</style>\n";
+            $html  = preg_replace( '/<\/head>/i', $block . '</head>', $html, 1 ) ?: $html;
+        }
+        return $html;
+    }
+
+    private static function attr_of( $tag, $name ) {
+        if ( preg_match( '/\s' . preg_quote( $name, '/' ) . '\s*=\s*("([^"]*)"|\'([^\']*)\'|([^\s>]+))/i', $tag, $m ) ) {
+            if ( isset( $m[2] ) && '' !== $m[2] ) { return $m[2]; }
+            if ( isset( $m[3] ) && '' !== $m[3] ) { return $m[3]; }
+            if ( isset( $m[4] ) ) { return $m[4]; }
+            return '';
+        }
+        return null;
+    }
+
+    private static function file_key( $src ) {
+        $p = wp_parse_url( $src, PHP_URL_PATH );
+        $b = $p ? basename( $p ) : (string) $src;
+        return strtolower( preg_replace( '/-\d+x\d+(?=\.[a-z0-9]+$)/i', '', $b ) );
+    }
+
+    private static function matches( $open_tag, array $m ) {
+        if ( isset( $m['id'] ) && self::attr_of( $open_tag, 'id' ) !== $m['id'] ) {
+            return false;
+        }
+        if ( isset( $m['name'] ) && self::attr_of( $open_tag, 'name' ) !== $m['name'] ) {
+            return false;
+        }
+        if ( isset( $m['href'] ) ) {
+            $h = self::attr_of( $open_tag, 'href' );
+            if ( null === $h || untrailingslashit( $h ) !== untrailingslashit( $m['href'] ) ) {
+                return false;
+            }
+        }
+        if ( isset( $m['src'] ) ) {
+            $s = self::attr_of( $open_tag, 'src' );
+            if ( null === $s || self::file_key( $s ) !== self::file_key( $m['src'] ) ) {
+                return false;
+            }
+        }
+        if ( isset( $m['class'] ) ) {
+            $c = self::attr_of( $open_tag, 'class' );
+            $have = $c ? preg_split( '/\s+/', trim( $c ) ) : array();
+            foreach ( $m['class'] as $t ) {
+                if ( ! in_array( $t, $have, true ) ) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    private static function set_attr( $open_tag, $attr, $value ) {
+        $esc = esc_attr( $value );
+        if ( preg_match( '/\s' . preg_quote( $attr, '/' ) . '\s*=\s*("[^"]*"|\'[^\']*\'|[^\s>]+)/i', $open_tag ) ) {
+            // Only fill EMPTY/missing names — never overwrite text a human wrote
+            // (an existing non-empty alt/aria-label is their call), except lang/tabindex/role.
+            $cur = self::attr_of( $open_tag, $attr );
+            if ( '' !== $cur && ! in_array( $attr, array( 'lang', 'tabindex', 'role', 'aria-hidden' ), true ) ) {
+                return $open_tag;
+            }
+            return preg_replace( '/\s' . preg_quote( $attr, '/' ) . '\s*=\s*("[^"]*"|\'[^\']*\'|[^\s>]+)/i', ' ' . $attr . '="' . $esc . '"', $open_tag, 1 );
+        }
+        return preg_replace( '/^<([a-z0-9]+)/i', '<$1 ' . $attr . '="' . $esc . '"', $open_tag, 1 );
+    }
+
+    private static function apply_set_attr( $html, array $r ) {
+        $tag   = $r['match']['tag'];
+        $count = 0;
+        return preg_replace_callback( '/<' . preg_quote( $tag, '/' ) . '\b[^>]*>/i', function ( $m ) use ( $r, &$count ) {
+            if ( $count >= 50 || ! PGCC_A11y_Rules::matches_public( $m[0], $r['match'] ) ) {
+                return $m[0];
+            }
+            $count++;
+            return PGCC_A11y_Rules::set_attr_public( $m[0], $r['attr'], $r['value'] );
+        }, $html );
+    }
+
+    public static function matches_public( $t, $m ) { return self::matches( $t, $m ); }
+    public static function set_attr_public( $t, $a, $v ) { return self::set_attr( $t, $a, $v ); }
+
+    private static function apply_skip_link( $html, array $r ) {
+        if ( stripos( $html, 'pgcc-skip-link' ) !== false ) {
+            return $html;
+        }
+        // Target: <main id=…>, else give <main> an id, else #content.
+        $target = null;
+        if ( preg_match( '/<main\b[^>]*>/i', $html, $mm ) ) {
+            $id = self::attr_of( $mm[0], 'id' );
+            if ( $id ) {
+                $target = $id;
+            } else {
+                $html   = preg_replace( '/<main\b/i', '<main id="pgcc-main"', $html, 1 );
+                $target = 'pgcc-main';
+            }
+        } elseif ( preg_match( '/\sid\s*=\s*"(content|main|primary)"/i', $html, $im ) ) {
+            $target = $im[1];
+        }
+        if ( ! $target ) {
+            return $html;
+        }
+        $text = isset( $r['text'] ) ? $r['text'] : 'Skip to content';
+        $link = '<a class="pgcc-skip-link" href="#' . esc_attr( $target ) . '">' . esc_html( $text ) . '</a>';
+        $css  = '<style id="pgcc-skip-link-css">.pgcc-skip-link{position:absolute;left:-9999px;top:8px;z-index:100000;background:#111;color:#fff;padding:8px 16px;border-radius:4px;text-decoration:none}.pgcc-skip-link:focus{left:8px;outline:3px solid #2563eb}</style>';
+        $html = preg_replace( '/<\/head>/i', $css . '</head>', $html, 1 ) ?: $html;
+        return preg_replace( '/(<body\b[^>]*>)/i', '$1' . $link, $html, 1 ) ?: $html;
+    }
+}
+
+// ---- Hook into the existing output buffer ------------------------------------
+
+add_filter( 'pgcc_rewritten_html', array( 'PGCC_A11y_Rules', 'apply' ), 20 );
+
+// ---- REST -------------------------------------------------------------------
+
+add_action( 'rest_api_init', 'pgcc_a11y_register_rules_endpoints' );
+function pgcc_a11y_register_rules_endpoints() {
+    $perm = function () { return current_user_can( 'manage_options' ); };
+    register_rest_route( 'pgcc/v1', '/a11y/rules', array(
+        array( 'methods' => 'GET', 'callback' => 'pgcc_a11y_rules_list', 'permission_callback' => $perm ),
+        array( 'methods' => 'POST', 'callback' => 'pgcc_a11y_rules_add', 'permission_callback' => $perm ),
+    ) );
+    register_rest_route( 'pgcc/v1', '/a11y/rules/(?P<id>r_[A-Za-z0-9]+)', array(
+        'methods'             => 'DELETE',
+        'callback'            => 'pgcc_a11y_rules_delete',
+        'permission_callback' => $perm,
+    ) );
+}
+
+function pgcc_a11y_rules_list() {
+    return rest_ensure_response( array( 'success' => true, 'rules' => PGCC_A11y_Rules::rules() ) );
+}
+
+function pgcc_a11y_rules_add( WP_REST_Request $req ) {
+    $rules = PGCC_A11y_Rules::rules();
+    if ( count( $rules ) >= PGCC_A11y_Rules::MAX ) {
+        return new WP_Error( 'too_many', 'Rule limit reached.', array( 'status' => 409 ) );
+    }
+    $rule = PGCC_A11y_Rules::validate( (array) $req->get_json_params() );
+    if ( is_wp_error( $rule ) ) {
+        return $rule;
+    }
+    $rules[] = $rule;
+    update_option( PGCC_A11y_Rules::OPTION, $rules, false );
+    if ( function_exists( 'pgcc_purge_known_caches' ) ) {
+        pgcc_purge_known_caches();
+    }
+    return rest_ensure_response( array( 'success' => true, 'ruleId' => $rule['id'] ) );
+}
+
+function pgcc_a11y_rules_delete( WP_REST_Request $req ) {
+    $id    = (string) $req['id'];
+    $rules = PGCC_A11y_Rules::rules();
+    $kept  = array_values( array_filter( $rules, function ( $r ) use ( $id ) { return $r['id'] !== $id; } ) );
+    update_option( PGCC_A11y_Rules::OPTION, $kept, false );
+    if ( function_exists( 'pgcc_purge_known_caches' ) ) {
+        pgcc_purge_known_caches();
+    }
+    return rest_ensure_response( array( 'success' => true, 'removed' => count( $rules ) - count( $kept ) ) );
+}

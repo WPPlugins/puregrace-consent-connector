@@ -4,7 +4,7 @@ Tags: cookie consent, gdpr, ccpa, cookie banner, privacy policy
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.7.1
+Stable tag: 1.8.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -105,6 +105,18 @@ No plugin can. AI Privacy Center provides tools and records to help you meet you
 
 == Changelog ==
 
+= 1.8.0 =
+* Accessibility issues in the editor: a sidebar panel on each post and page lists the accessibility problems your most recent AI Privacy Center scan found on that page, with the failing element and a link to the fix guidance. Content issues only — theme and plugin issues link out to the dashboard. Requires the new Scan Key setting.
+* Approved content fixes: new authenticated endpoints let the platform apply a fix you approved in your dashboard (alt text, link text, empty headings) to that page's own content. A revision is saved first, so any change can be rolled back.
+* Approved theme and plugin fixes: a rule you approved (one attribute, a small validated CSS block, or a skip link) is applied to the HTML as it leaves your server, inside the existing output buffer. Theme files are never edited, so a theme update cannot undo it.
+* New setting: Scan Key. Unlike the Widget Key this one is private — it is what lets the editor panel read your scan results.
+* Nothing changes on your site until you approve a fix in your dashboard. No change to the consent banner or tracker blocking.
+
+= 1.7.2 =
+* Settings screen only: the Attribution setting now includes a short, optional note asking site owners who find the plugin useful to consider turning on the credit line. The setting is still off by default, nothing is gated on it, and the banner behaves identically either way.
+* PGCC_VERSION constant corrected to match the plugin version (it was left at 1.7.0 in 1.7.1), so admin assets cache-bust correctly.
+* No new network requests, no change to what the plugin sends or when.
+
 = 1.7.1 =
 * The "Powered by AI Privacy Center" credit in the consent banner is now OFF by default and opt-in, under a new Attribution setting. Previous versions showed it on every install with no way to remove it, which does not meet plugin directory guideline 10 ("credit displays and links must be optional and default to not show on users' front-facing websites"). The banner is not gated on the setting and behaves identically either way.
 * The credit link, when a site owner does switch it on, is now marked rel="nofollow".
@@ -169,6 +181,12 @@ No plugin can. AI Privacy Center provides tools and records to help you meet you
 * Dead-URL default fixes.
 
 == Upgrade Notice ==
+
+= 1.8.0 =
+Adds the in-editor accessibility panel and applies accessibility fixes you approve in your AI Privacy Center dashboard. Nothing changes on your site until you approve a fix. After upgrading, paste your Scan Key under Settings → PureGrace Consent Connector.
+
+= 1.7.2 =
+Settings-screen wording only. No behavior change and no new network requests.
 
 = 1.7.0 =
 Adds links from the settings screen into your AI Privacy Center account. No behavior change and no new network requests.
