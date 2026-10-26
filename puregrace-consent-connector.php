@@ -3,7 +3,7 @@
  * Plugin Name: PureGrace Consent Connector for AI Privacy Center
  * Plugin URI: https://aiprivacycenter.com/wordpress-cookie-consent/
  * Description: Blocks hardcoded trackers server-side before the browser parses them, and connects your site to the AI Privacy Center consent platform (a service by Pure Grace AI, LLC).
- * Version: 1.8.0
+ * Version: 1.9.0
  * Requires at least: 5.8
  * Requires PHP: 7.4
  * Author: Pure Grace AI, LLC
@@ -41,7 +41,7 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
-define( 'PGCC_VERSION', '1.8.0' );
+define( 'PGCC_VERSION', '1.9.0' );
 define( 'PGCC_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 
 // Production defaults. Centralized so the settings form, the wp_head injection,
@@ -55,6 +55,8 @@ require_once PGCC_PLUGIN_DIR . 'includes/class-pgcc-neutralizer.php';
 require_once PGCC_PLUGIN_DIR . 'includes/class-pgcc-a11y-panel.php';
 require_once PGCC_PLUGIN_DIR . 'includes/class-pgcc-a11y-fixes.php';
 require_once PGCC_PLUGIN_DIR . 'includes/class-pgcc-a11y-rules.php';
+require_once PGCC_PLUGIN_DIR . 'includes/security-hardening.php';
+register_deactivation_hook( __FILE__, 'pgcc_hardening_deactivate' );
 
 // ---------------------------------------------------------------------------
 // Upgrade path from the pre-1.6.0 `apc_` option names
@@ -191,6 +193,15 @@ function pgcc_register_settings() {
         'sanitize_callback' => 'pgcc_sanitize_bool',
     ) );
     register_setting( 'pgcc_settings', 'pgcc_show_credit', array(
+        'type'              => 'boolean',
+        'sanitize_callback' => 'pgcc_sanitize_bool',
+    ) );
+    register_setting( 'pgcc_settings', 'pgcc_hardening_mode', array(
+        'type'              => 'string',
+        'sanitize_callback' => 'pgcc_sanitize_hardening_mode',
+        'default'           => 'remote',
+    ) );
+    register_setting( 'pgcc_settings', 'pgcc_hardening_hsts', array(
         'type'              => 'boolean',
         'sanitize_callback' => 'pgcc_sanitize_bool',
     ) );
@@ -400,6 +411,34 @@ function pgcc_render_settings_page() {
                         <p class="description">When enabled, Google tag scripts (Analytics, Tag Manager)
                         are left in place so Consent Mode governs them instead of being neutralized by
                         the server rewrite. Leave unchecked to hard-block Google tags like any other tracker.</p>
+                    </td>
+                </tr>
+                <tr>
+                    <th scope="row">Security hardening</th>
+                    <td>
+                        <?php $pgcc_mode = pgcc_hardening_mode(); $pgcc_eff = pgcc_hardening_effective(); ?>
+                        <fieldset>
+                            <label><input type="radio" name="pgcc_hardening_mode" value="remote" <?php checked( $pgcc_mode, 'remote' ); ?> />
+                                Follow the &ldquo;Harden my site&rdquo; switch in my AI Privacy Center dashboard</label><br />
+                            <label><input type="radio" name="pgcc_hardening_mode" value="on" <?php checked( $pgcc_mode, 'on' ); ?> />
+                                Always on (set here)</label><br />
+                            <label><input type="radio" name="pgcc_hardening_mode" value="off" <?php checked( $pgcc_mode, 'off' ); ?> />
+                                Off</label>
+                        </fieldset>
+                        <p style="margin-top:8px;">
+                            <label>
+                                <input type="checkbox" name="pgcc_hardening_hsts" value="1" <?php checked( get_option( 'pgcc_hardening_hsts', '' ), '1' ); ?> />
+                                Also send HSTS when &ldquo;Always on&rdquo; is selected
+                            </label>
+                        </p>
+                        <p class="description">When on, the plugin redirects http:// visits to https:// and sends
+                        X-Frame-Options, X-Content-Type-Options, Referrer-Policy, Permissions-Policy and a baseline
+                        Content-Security-Policy that does not restrict scripts. It also hides the WordPress version.
+                        HSTS makes browsers use HTTPS for a year; tick it only once HTTPS works on every page.
+                        Some hosts set or remove these headers at their own server; your security scan shows what
+                        actually reaches visitors.</p>
+                        <p class="description"><strong>Right now:</strong>
+                            <?php echo $pgcc_eff['enabled'] ? 'applied' . ( $pgcc_eff['hsts'] ? ', including HSTS' : ' (HSTS off)' ) : 'not applied'; ?>.</p>
                     </td>
                 </tr>
             </table>

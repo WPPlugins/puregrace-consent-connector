@@ -4,7 +4,7 @@ Tags: cookie consent, gdpr, ccpa, cookie banner, privacy policy
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.8.0
+Stable tag: 1.9.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -58,6 +58,7 @@ Once a key is saved, these requests happen:
 * **Initialization beacon — from the visitor's browser, once the widget loads.** A POST to `https://app.aiprivacycenter.com/api/v1/widget/health-beacon` containing only your widget key, so the platform can show you whether the banner is actually running.
 * **Consent choices — from the visitor's browser, when a visitor answers the banner.** A POST to `https://app.aiprivacycenter.com/api/v1/widget/consent` containing your widget key, the consent choices made, how they were made (a banner interaction or a Global Privacy Control signal), and a randomly generated visitor identifier stored in a strictly necessary first-party cookie. That record is what proves consent was given. No name, email address, form content or page content is sent.
 * **Unrecognized tracker hosts — from your server and from the visitor's browser.** When a page contains a script from a host the blocking table does not recognize, its host name (and, from the browser, the script URL's origin and path with any query string stripped) is POSTed to `https://app.aiprivacycenter.com/api/v1/widget/unknown-scripts` with your widget key, so the unknown tracker can be classified rather than silently ignored. Host names only — no visitor data and no page content.
+* **Security hardening setting — from your server, every 10 minutes, only in "Follow the dashboard" mode.** A WP-Cron job requests `https://app.aiprivacycenter.com/api/v1/widget/{your-widget-key}/hardening?v={plugin-version}` to learn whether "Harden my site" is switched on for this site. It sends your widget key and the plugin version, and receives two yes/no values. The header values themselves are fixed in the plugin. Choose "Always on" or "Off" under Security hardening to stop this request.
 * **Configuration check — from your server, only when you click a button.** Pressing "Verify configuration" on the settings screen makes one request to `https://app.aiprivacycenter.com/api/v1/widget/{your-widget-key}/config` to confirm the key is recognized.
 
 **Terms and privacy**
@@ -93,6 +94,9 @@ Yes, with a caveat: a full-page cache can serve pages before plugins load. The p
 = Will it slow down my site? =
 The consent widget core is small and served from an edge CDN. The server-side rewrite runs during normal page generation.
 
+= What does "Security hardening" do? =
+When on, the plugin redirects http:// visits to https:// and adds standard security headers: X-Frame-Options, X-Content-Type-Options, Referrer-Policy, Permissions-Policy and a baseline Content-Security-Policy that does not restrict scripts. It also hides the WordPress version, and adds HSTS if you opt in. You can turn it on for free under Settings, or let it follow the "Harden my site" switch in your AI Privacy Center dashboard. Some hosts set or strip headers at their own server, so check the result with a security scan.
+
 = Does this make my site legally compliant? =
 No plugin can. AI Privacy Center provides tools and records to help you meet your obligations; compliance is an outcome of your own process.
 
@@ -104,6 +108,10 @@ No plugin can. AI Privacy Center provides tools and records to help you meet you
 4. The AI Privacy Center dashboard - plan, connected sites, open privacy requests and setup status.
 
 == Changelog ==
+
+= 1.9.0 =
+* Security hardening (optional, off unless you turn it on): an HTTP to HTTPS redirect, X-Frame-Options, X-Content-Type-Options, Referrer-Policy, Permissions-Policy and a baseline Content-Security-Policy, plus hiding the WordPress version. HSTS is a separate opt-in. Set it to "Always on" under Settings, or have it follow the "Harden my site" switch in your AI Privacy Center dashboard.
+* In "Follow the dashboard" mode, a WP-Cron job checks that switch every 10 minutes. See External services.
 
 = 1.8.0 =
 * Accessibility issues in the editor: a sidebar panel on each post and page lists the accessibility problems your most recent AI Privacy Center scan found on that page, with the failing element and a link to the fix guidance. Content issues only — theme and plugin issues link out to the dashboard. Requires the new Scan Key setting.
@@ -181,6 +189,9 @@ No plugin can. AI Privacy Center provides tools and records to help you meet you
 * Dead-URL default fixes.
 
 == Upgrade Notice ==
+
+= 1.9.0 =
+Adds optional security hardening (HTTPS redirect and security headers). Nothing changes on your site unless you turn it on, here or with "Harden my site" in your AI Privacy Center dashboard.
 
 = 1.8.0 =
 Adds the in-editor accessibility panel and applies accessibility fixes you approve in your AI Privacy Center dashboard. Nothing changes on your site until you approve a fix. After upgrading, paste your Scan Key under Settings → PureGrace Consent Connector.
