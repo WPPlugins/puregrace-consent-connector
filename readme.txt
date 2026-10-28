@@ -4,7 +4,7 @@ Tags: cookie consent, gdpr, ccpa, cookie banner, privacy policy
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.9.0
+Stable tag: 1.10.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -109,6 +109,9 @@ No plugin can. AI Privacy Center provides tools and records to help you meet you
 
 == Changelog ==
 
+= 1.10.0 =
+* Automatic Scan Key: when your site is connected in the AI Privacy Center dashboard with an Administrator application password, the dashboard installs (and replaces) your Scan Key for you over that connection. You no longer need to copy and paste it. A new authenticated endpoint (pgcc/v1/scan-key, Administrators only) accepts the key and reports whether one is set, never returning the key itself. Entering the key by hand still works.
+
 = 1.9.0 =
 * Security hardening (optional, off unless you turn it on): an HTTP to HTTPS redirect, X-Frame-Options, X-Content-Type-Options, Referrer-Policy, Permissions-Policy and a baseline Content-Security-Policy, plus hiding the WordPress version. HSTS is a separate opt-in. Set it to "Always on" under Settings, or have it follow the "Harden my site" switch in your AI Privacy Center dashboard.
 * In "Follow the dashboard" mode, a WP-Cron job checks that switch every 10 minutes. See External services.
@@ -189,6 +192,9 @@ No plugin can. AI Privacy Center provides tools and records to help you meet you
 * Dead-URL default fixes.
 
 == Upgrade Notice ==
+
+= 1.10.0 =
+Your AI Privacy Center dashboard can now install your Scan Key automatically over your WordPress connection. Nothing else changes.
 
 = 1.9.0 =
 Adds optional security hardening (HTTPS redirect and security headers). Nothing changes on your site unless you turn it on, here or with "Harden my site" in your AI Privacy Center dashboard.

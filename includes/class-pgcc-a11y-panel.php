@@ -39,6 +39,11 @@ function pgcc_a11y_sanitize_scan_key( $key ) {
         add_settings_error( 'pgcc_scan_key', 'invalid', 'Scan key must match format: sk_ followed by 32 hex characters.' );
         return get_option( 'pgcc_scan_key', '' );
     }
+    // A change made here is the owner's own. (The platform's REST install
+    // overwrites this with 'platform' right after saving.)
+    if ( $key !== get_option( 'pgcc_scan_key', '' ) ) {
+        update_option( 'pgcc_scan_key_source', 'manual' );
+    }
     return $key;
 }
 
@@ -51,9 +56,15 @@ function pgcc_a11y_render_setting_row() {
             <input type="text" id="pgcc_scan_key" name="pgcc_scan_key"
                    value="<?php echo esc_attr( get_option( 'pgcc_scan_key', '' ) ); ?>"
                    class="regular-text" placeholder="sk_abc123..." autocomplete="off" />
+            <?php if ( 'platform' === get_option( 'pgcc_scan_key_source', '' ) && '' !== get_option( 'pgcc_scan_key', '' ) ) : ?>
+            <p class="description"><strong>Set automatically by AI Privacy Center.</strong>
+            Nothing to do here — your dashboard installs and replaces this key over your WordPress connection.</p>
+            <?php else : ?>
             <p class="description">Lets the editor show the accessibility issues found on each page.
-            Found in your AI Privacy Center dashboard under the website's Accessibility monitor.
+            When your site is connected in the AI Privacy Center dashboard (Install &amp; Platform Secret Keys → Keys &amp; Connections)
+            with an Administrator account, this is filled in for you. Otherwise copy it from that page.
             Unlike the Widget Key, keep this one private.</p>
+            <?php endif; ?>
         </td>
     </tr>
     <?php
