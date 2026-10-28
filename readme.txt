@@ -4,7 +4,7 @@ Tags: cookie consent, gdpr, ccpa, cookie banner, privacy policy
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.10.0
+Stable tag: 1.11.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -31,6 +31,7 @@ If you want a self-contained cookie banner with no external account, one of the 
 * **Consent banner** — enqueues the AI Privacy Center consent banner on your site, deny-by-default and built to WCAG 2.2 AA. Can be switched off if your site already loads the banner another way.
 * **Server-side tracker blocking (prior restraint)** — rewrites hard-coded trackers into inert tags during page generation, before the browser ever parses them, so they cannot run until consent is given. This covers four tracker types: external `<script src>` tags, inline (no-src) `<script>` snippets, tracking `<img>` pixels, and `<iframe>` embeds (YouTube, Vimeo, Maps, social widgets, and similar). This catches server-rendered trackers that browser-only banners miss.
 * **Google Consent Mode signals** — passes consent state to Google tags when enabled.
+* **Spam protection for your forms** — invisible checks (a hidden honeypot field, a signed page token with a minimum fill time, a small background puzzle the browser solves, and per-form rate limits) on WordPress comments, registration (WordPress and WooCommerce), Contact Form 7, WPForms, Gravity Forms, Elementor Pro forms and Fluent Forms. No CAPTCHA, no cookie, and it runs entirely on your site: no visitor data or form content is sent anywhere. Caught submissions go to each form plugin's own spam folder or are refused with its normal error message. It works without an AI Privacy Center account.
 * **Cache-aware safeguards** — best-effort purge of known page caches when you save your widget key, plus a notice on the plugin's own screens if an incompatible full-page cache is detected, so you can purge and verify while logged out.
 
 **What it does not do**
@@ -46,6 +47,8 @@ If you want a self-contained cookie banner with no external account, one of the 
 **No functionality in this plugin is gated behind a paid plan.** Everything the plugin's own code does — the consent banner, and all four kinds of server-side tracker neutralization — runs on a free account as soon as a widget key is saved. There is no licence check, no tier check, no usage cap and no trial timer anywhere in the plugin. The only condition on tracker blocking is a saved widget key, because the plugin has to know which site's consent state it is enforcing. Paid plans buy additional capability *in the hosted service* — such as AI-generated policy updates and longer record retention — none of which is implemented in, or withheld by, this plugin.
 
 == External services ==
+
+The spam protection feature uses no external service: its checks run entirely on your own site and send nothing anywhere. Everything below concerns the consent features.
 
 This plugin relies on one external service: **AI Privacy Center**, a consent-management platform operated by the plugin author, Pure Grace AI, LLC, at `https://app.aiprivacycenter.com`. The plugin cannot function without it, because the consent banner and the consent records it produces are the service.
 
@@ -97,6 +100,9 @@ The consent widget core is small and served from an edge CDN. The server-side re
 = What does "Security hardening" do? =
 When on, the plugin redirects http:// visits to https:// and adds standard security headers: X-Frame-Options, X-Content-Type-Options, Referrer-Policy, Permissions-Policy and a baseline Content-Security-Policy that does not restrict scripts. It also hides the WordPress version, and adds HSTS if you opt in. You can turn it on for free under Settings, or let it follow the "Harden my site" switch in your AI Privacy Center dashboard. Some hosts set or strip headers at their own server, so check the result with a security scan.
 
+= How does the spam protection work, and will it block real visitors? =
+The plugin adds a hidden field and a signed page token to your forms, and the visitor's browser quietly solves a small puzzle in the background (well under a second). Bots that fill hidden fields, submit instantly, skip JavaScript or hammer a form are caught. Visitors never see a CAPTCHA, and keyboard and screen-reader users are unaffected. A visitor with JavaScript switched off cannot pass the check. Caught submissions are never silently deleted: they go to the form plugin's spam folder (or are refused with its normal message), and the settings page shows how many were blocked. You can switch it off, or off per form plugin, under Settings → AI Privacy Center.
+
 = Does this make my site legally compliant? =
 No plugin can. AI Privacy Center provides tools and records to help you meet your obligations; compliance is an outcome of your own process.
 
@@ -108,6 +114,10 @@ No plugin can. AI Privacy Center provides tools and records to help you meet you
 4. The AI Privacy Center dashboard - plan, connected sites, open privacy requests and setup status.
 
 == Changelog ==
+
+= 1.11.0 =
+* Spam protection for your forms, free and on by default: a hidden honeypot field, a signed page token with a minimum fill time, a small background puzzle solved by the browser, and per-form rate limits. Covers WordPress comments, WordPress and WooCommerce registration, Contact Form 7, WPForms, Gravity Forms, Elementor Pro forms and Fluent Forms. Runs entirely on your site: no CAPTCHA, no cookie, no data sent anywhere. Catches go to each form plugin's own spam handling. Settings → AI Privacy Center → Spam protection, with a per-form-plugin switch and a count of blocked submissions.
+* The editor's accessibility panel messages now point to the settings page by its current name, Settings → AI Privacy Center.
 
 = 1.10.0 =
 * Automatic Scan Key: when your site is connected in the AI Privacy Center dashboard with an Administrator application password, the dashboard installs (and replaces) your Scan Key for you over that connection. You no longer need to copy and paste it. A new authenticated endpoint (pgcc/v1/scan-key, Administrators only) accepts the key and reports whether one is set, never returning the key itself. Entering the key by hand still works.
@@ -192,6 +202,9 @@ No plugin can. AI Privacy Center provides tools and records to help you meet you
 * Dead-URL default fixes.
 
 == Upgrade Notice ==
+
+= 1.11.0 =
+Adds invisible spam protection for comments, registration and popular form plugins, on by default. Runs entirely on your site and sends nothing anywhere. You can switch it off under Settings → AI Privacy Center.
 
 = 1.10.0 =
 Your AI Privacy Center dashboard can now install your Scan Key automatically over your WordPress connection. Nothing else changes.

@@ -163,7 +163,7 @@ function pgcc_a11y_ajax_for_page() {
     }
     $key = get_option( 'pgcc_scan_key', '' );
     if ( '' === $key ) {
-        wp_send_json_error( 'Add your Scan Key under Settings → PureGrace Consent Connector to see accessibility issues here.' );
+        wp_send_json_error( 'Add your Scan Key under Settings → AI Privacy Center to see accessibility issues here.' );
     }
     $url = get_permalink( $post_id );
     if ( ! $url ) {
@@ -191,7 +191,7 @@ function pgcc_a11y_ajax_for_page() {
     $code = wp_remote_retrieve_response_code( $resp );
     $data = json_decode( wp_remote_retrieve_body( $resp ), true );
     if ( 401 === $code ) {
-        wp_send_json_error( 'The Scan Key was not accepted. Check it under Settings → PureGrace Consent Connector.' );
+        wp_send_json_error( 'The Scan Key was not accepted. Check it under Settings → AI Privacy Center.' );
     }
     if ( 200 !== $code || ! is_array( $data ) ) {
         wp_send_json_error( 'AI Privacy Center returned an unexpected response (HTTP ' . (int) $code . ').' );
