@@ -324,8 +324,38 @@ function pgcc_gg_screen( $slug, $form_id, $raw, $notify_to = '' ) {
     if ( function_exists( 'current_user_can' ) && current_user_can( 'edit_posts' ) ) {
         return 'ALLOW'; // Site staff testing their own forms, same as the basics.
     }
-    $flat   = pgcc_gg_flatten( $raw );
-    $result = pgcc_gg_call( $slug, $form_id, pgcc_gg_payload( $flat ) );
+    $flat    = pgcc_gg_flatten( $raw );
+    $payload = pgcc_gg_payload( $flat );
+    // Some hooks run twice for one submission (WordPress applies
+    // pre_comment_approved twice per comment). Screen each submission once
+    // per request so it is counted, stored and billed once.
+    $key  = $slug . '|' . $form_id . '|' . md5( (string) wp_json_encode( $payload ) );
+    $memo = pgcc_gg_screen_memo();
+    if ( isset( $memo[ $key ] ) ) {
+        return $memo[ $key ];
+    }
+    $verdict = pgcc_gg_screen_once( $slug, $form_id, $flat, $payload, $notify_to );
+    pgcc_gg_screen_memo( $key, $verdict );
+    return $verdict;
+}
+
+/**
+ * This request's screening results. ( $key, $verdict ) stores one;
+ * ( null, null, true ) clears them (tests only).
+ */
+function pgcc_gg_screen_memo( $key = null, $verdict = null, $reset = false ) {
+    static $memo = array();
+    if ( $reset ) {
+        $memo = array();
+    } elseif ( null !== $key ) {
+        $memo[ $key ] = $verdict;
+    }
+    return $memo;
+}
+
+/** One real screening call; see pgcc_gg_screen() for the per-request memo. */
+function pgcc_gg_screen_once( $slug, $form_id, $flat, $payload, $notify_to ) {
+    $result = pgcc_gg_call( $slug, $form_id, $payload );
     if ( null === $result || 'ALLOW' === $result['verdict'] ) {
         return 'ALLOW';
     }

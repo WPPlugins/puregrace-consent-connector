@@ -3,7 +3,7 @@
  * Plugin Name: PureGrace Consent Connector for AI Privacy Center
  * Plugin URI: https://aiprivacycenter.com/wordpress-cookie-consent/
  * Description: Blocks hardcoded trackers server-side before the browser parses them, and connects your site to the AI Privacy Center consent platform (a service by Pure Grace AI, LLC).
- * Version: 1.12.0
+ * Version: 1.12.1
  * Requires at least: 5.8
  * Requires PHP: 7.4
  * Author: Pure Grace AI, LLC
@@ -41,7 +41,7 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
-define( 'PGCC_VERSION', '1.12.0' );
+define( 'PGCC_VERSION', '1.12.1' );
 define( 'PGCC_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 
 // Production defaults. Centralized so the settings form, the wp_head injection,

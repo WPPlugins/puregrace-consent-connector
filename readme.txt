@@ -4,7 +4,7 @@ Tags: cookie consent, gdpr, ccpa, cookie banner, privacy policy
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.12.0
+Stable tag: 1.12.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -116,6 +116,9 @@ No plugin can. AI Privacy Center provides tools and records to help you meet you
 
 == Changelog ==
 
+= 1.12.1 =
+* GraceGuard: each comment is now screened once. WordPress runs its comment-approval check twice per comment, which made every comment count twice in your GraceGuard results.
+
 = 1.12.0 =
 * GraceGuard by AI Privacy Center (paid add-on, off unless you turn it on in your dashboard): submissions that pass the free spam checks are also screened by AI Privacy Center. Clear spam goes to each form plugin's spam handling as before. Borderline messages are held for review: the visitor sees the form's normal success message, the notification email is held back, and you release it with **Not spam** under the new **Settings → Held messages** screen (comments go to Comments → Pending, Gravity Forms entries to its Spam folder). Released senders are trusted from then on. Held copies stay in your own database and are deleted after 30 days.
 * If AI Privacy Center can't be reached, submissions go through as normal: a platform problem never blocks your forms. See External services.
@@ -207,6 +210,9 @@ No plugin can. AI Privacy Center provides tools and records to help you meet you
 * Dead-URL default fixes.
 
 == Upgrade Notice ==
+
+= 1.12.1 =
+GraceGuard counts each comment once instead of twice.
 
 = 1.12.0 =
 Adds support for GraceGuard, AI Privacy Center's optional spam-screening add-on, with a review queue under Settings → Held messages. Nothing changes unless GraceGuard is turned on for this site in your dashboard.
