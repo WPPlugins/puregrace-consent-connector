@@ -215,6 +215,8 @@ function pgcc_antispam_reason_text( $reason ) {
         'no_work'    => 'Missing the background check the page script performs.',
         'replay'     => 'Re-used one page token for many submissions.',
         'rate_limit' => 'Too many submissions from one address in a short time.',
+        'gg_spam'    => 'GraceGuard: the content looks like spam.',
+        'gg_hold'    => 'GraceGuard: held for review.',
     );
     return isset( $map[ $reason ] ) ? $map[ $reason ] : 'Flagged as spam.';
 }
@@ -355,6 +357,9 @@ function pgcc_antispam_render_setting_rows() {
                 ) );
                 ?>
             </p>
+            <?php if ( function_exists( 'pgcc_gg_settings_status_html' ) ) : ?>
+                <p class="description"><?php echo pgcc_gg_settings_status_html(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped inside. ?></p>
+            <?php endif; ?>
         </td>
     </tr>
     <?php

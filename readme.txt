@@ -4,7 +4,7 @@ Tags: cookie consent, gdpr, ccpa, cookie banner, privacy policy
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.11.0
+Stable tag: 1.12.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -48,7 +48,7 @@ If you want a self-contained cookie banner with no external account, one of the 
 
 == External services ==
 
-The spam protection feature uses no external service: its checks run entirely on your own site and send nothing anywhere. Everything below concerns the consent features.
+The free spam protection uses no external service: its checks run entirely on your own site and send nothing anywhere. The optional paid GraceGuard add-on does use the service; see the GraceGuard item below. Everything else below concerns the consent features.
 
 This plugin relies on one external service: **AI Privacy Center**, a consent-management platform operated by the plugin author, Pure Grace AI, LLC, at `https://app.aiprivacycenter.com`. The plugin cannot function without it, because the consent banner and the consent records it produces are the service.
 
@@ -62,6 +62,7 @@ Once a key is saved, these requests happen:
 * **Consent choices — from the visitor's browser, when a visitor answers the banner.** A POST to `https://app.aiprivacycenter.com/api/v1/widget/consent` containing your widget key, the consent choices made, how they were made (a banner interaction or a Global Privacy Control signal), and a randomly generated visitor identifier stored in a strictly necessary first-party cookie. That record is what proves consent was given. No name, email address, form content or page content is sent.
 * **Unrecognized tracker hosts — from your server and from the visitor's browser.** When a page contains a script from a host the blocking table does not recognize, its host name (and, from the browser, the script URL's origin and path with any query string stripped) is POSTed to `https://app.aiprivacycenter.com/api/v1/widget/unknown-scripts` with your widget key, so the unknown tracker can be classified rather than silently ignored. Host names only — no visitor data and no page content.
 * **Security hardening setting — from your server, every 10 minutes, only in "Follow the dashboard" mode.** A WP-Cron job requests `https://app.aiprivacycenter.com/api/v1/widget/{your-widget-key}/hardening?v={plugin-version}` to learn whether "Harden my site" is switched on for this site. It sends your widget key and the plugin version, and receives two yes/no values. The header values themselves are fixed in the plugin. Choose "Always on" or "Off" under Security hardening to stop this request.
+* **GraceGuard spam screening — from your server, when a form is submitted, only if GraceGuard is turned on for this site in your AI Privacy Center dashboard.** After a submission passes the free checks, the plugin POSTs the submitted field values (for example name, email address and message), the form plugin's name and the form ID to `https://app.aiprivacycenter.com/api/v1/spam/check`, authenticated with your Scan Key (Site secret key). The platform screens them in memory and returns a verdict; it stores only the verdict, a score and reason codes, never the submitted content. For messages it cannot decide by rules alone it may send the message text, with email addresses, phone numbers and IP addresses removed, to its AI provider (Anthropic); this is never done for sites on the Healthcare plan or marked as collecting health information. If GraceGuard is not active the platform answers "not active" and the plugin stops asking for an hour. Held and spam submissions are kept in your own site's database (table `pgcc_spam_hold`) and deleted after 30 days.
 * **Configuration check — from your server, only when you click a button.** Pressing "Verify configuration" on the settings screen makes one request to `https://app.aiprivacycenter.com/api/v1/widget/{your-widget-key}/config` to confirm the key is recognized.
 
 **Terms and privacy**
@@ -114,6 +115,10 @@ No plugin can. AI Privacy Center provides tools and records to help you meet you
 4. The AI Privacy Center dashboard - plan, connected sites, open privacy requests and setup status.
 
 == Changelog ==
+
+= 1.12.0 =
+* GraceGuard by AI Privacy Center (paid add-on, off unless you turn it on in your dashboard): submissions that pass the free spam checks are also screened by AI Privacy Center. Clear spam goes to each form plugin's spam handling as before. Borderline messages are held for review: the visitor sees the form's normal success message, the notification email is held back, and you release it with **Not spam** under the new **Settings → Held messages** screen (comments go to Comments → Pending, Gravity Forms entries to its Spam folder). Released senders are trusted from then on. Held copies stay in your own database and are deleted after 30 days.
+* If AI Privacy Center can't be reached, submissions go through as normal: a platform problem never blocks your forms. See External services.
 
 = 1.11.0 =
 * Spam protection for your forms, free and on by default: a hidden honeypot field, a signed page token with a minimum fill time, a small background puzzle solved by the browser, and per-form rate limits. Covers WordPress comments, WordPress and WooCommerce registration, Contact Form 7, WPForms, Gravity Forms, Elementor Pro forms and Fluent Forms. Runs entirely on your site: no CAPTCHA, no cookie, no data sent anywhere. Catches go to each form plugin's own spam handling. Settings → AI Privacy Center → Spam protection, with a per-form-plugin switch and a count of blocked submissions.
@@ -202,6 +207,9 @@ No plugin can. AI Privacy Center provides tools and records to help you meet you
 * Dead-URL default fixes.
 
 == Upgrade Notice ==
+
+= 1.12.0 =
+Adds support for GraceGuard, AI Privacy Center's optional spam-screening add-on, with a review queue under Settings → Held messages. Nothing changes unless GraceGuard is turned on for this site in your dashboard.
 
 = 1.11.0 =
 Adds invisible spam protection for comments, registration and popular form plugins, on by default. Runs entirely on your site and sends nothing anywhere. You can switch it off under Settings → AI Privacy Center.
