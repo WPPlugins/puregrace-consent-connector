@@ -197,6 +197,15 @@ function pgcc_antispam_check( $data, $form_key, $now = null ) {
         return array( 'spam' => true, 'reason' => 'rate_limit' );
     }
 
+    // Optional Cloudflare Turnstile (owner's own keys), checked last so the free
+    // checks reject obvious bots without a call to Cloudflare.
+    if ( function_exists( 'pgcc_ts_active' ) && pgcc_ts_active() ) {
+        $ts = pgcc_ts_verify( $data );
+        if ( '' !== $ts ) {
+            return array( 'spam' => true, 'reason' => $ts );
+        }
+    }
+
     set_transient( $used_key, $uses + 1, PGCC_AS_MAX_AGE );
     if ( '' !== $ip ) {
         set_transient( $rate_key, $count + 1, PGCC_AS_RATE_WINDOW );
@@ -217,6 +226,8 @@ function pgcc_antispam_reason_text( $reason ) {
         'rate_limit' => 'Too many submissions from one address in a short time.',
         'gg_spam'    => 'GraceGuard: the content looks like spam.',
         'gg_hold'    => 'GraceGuard: held for review.',
+        'turnstile_missing' => 'Sent without completing the Turnstile check.',
+        'turnstile_failed'  => 'Failed the Turnstile check.',
     );
     return isset( $map[ $reason ] ) ? $map[ $reason ] : 'Flagged as spam.';
 }
@@ -363,6 +374,9 @@ function pgcc_antispam_render_setting_rows() {
         </td>
     </tr>
     <?php
+    if ( function_exists( 'pgcc_ts_render_setting_rows' ) ) {
+        pgcc_ts_render_setting_rows();
+    }
 }
 
 // ---- One-time notice after upgrading -----------------------------------------

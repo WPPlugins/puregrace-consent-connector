@@ -4,7 +4,7 @@ Tags: cookie consent, gdpr, ccpa, cookie banner, privacy policy
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.12.1
+Stable tag: 1.12.2
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -48,7 +48,7 @@ If you want a self-contained cookie banner with no external account, one of the 
 
 == External services ==
 
-The free spam protection uses no external service: its checks run entirely on your own site and send nothing anywhere. The optional paid GraceGuard add-on does use the service; see the GraceGuard item below. Everything else below concerns the consent features.
+The free spam protection uses no external service: its checks run entirely on your own site and send nothing anywhere. The optional paid GraceGuard add-on does use the service; see the GraceGuard item below. The optional Cloudflare Turnstile check (off unless you turn it on and enter your own keys) uses Cloudflare; see the Turnstile item below. Everything else below concerns the consent features.
 
 This plugin relies on one external service: **AI Privacy Center**, a consent-management platform operated by the plugin author, Pure Grace AI, LLC, at `https://app.aiprivacycenter.com`. The plugin cannot function without it, because the consent banner and the consent records it produces are the service.
 
@@ -62,7 +62,8 @@ Once a key is saved, these requests happen:
 * **Consent choices — from the visitor's browser, when a visitor answers the banner.** A POST to `https://app.aiprivacycenter.com/api/v1/widget/consent` containing your widget key, the consent choices made, how they were made (a banner interaction or a Global Privacy Control signal), and a randomly generated visitor identifier stored in a strictly necessary first-party cookie. That record is what proves consent was given. No name, email address, form content or page content is sent.
 * **Unrecognized tracker hosts — from your server and from the visitor's browser.** When a page contains a script from a host the blocking table does not recognize, its host name (and, from the browser, the script URL's origin and path with any query string stripped) is POSTed to `https://app.aiprivacycenter.com/api/v1/widget/unknown-scripts` with your widget key, so the unknown tracker can be classified rather than silently ignored. Host names only — no visitor data and no page content.
 * **Security hardening setting — from your server, every 10 minutes, only in "Follow the dashboard" mode.** A WP-Cron job requests `https://app.aiprivacycenter.com/api/v1/widget/{your-widget-key}/hardening?v={plugin-version}` to learn whether "Harden my site" is switched on for this site. It sends your widget key and the plugin version, and receives two yes/no values. The header values themselves are fixed in the plugin. Choose "Always on" or "Off" under Security hardening to stop this request.
-* **GraceGuard spam screening — from your server, when a form is submitted, only if GraceGuard is turned on for this site in your AI Privacy Center dashboard.** After a submission passes the free checks, the plugin POSTs the submitted field values (for example name, email address and message), the form plugin's name and the form ID to `https://app.aiprivacycenter.com/api/v1/spam/check`, authenticated with your Scan Key (Site secret key). The platform screens them in memory and returns a verdict; it stores only the verdict, a score and reason codes, never the submitted content. For messages it cannot decide by rules alone it may send the message text, with email addresses, phone numbers and IP addresses removed, to its AI provider (Anthropic); this is never done for sites on the Healthcare plan or marked as collecting health information. If GraceGuard is not active the platform answers "not active" and the plugin stops asking for an hour. Held and spam submissions are kept in your own site's database (table `pgcc_spam_hold`) and deleted after 30 days.
+* **GraceGuard spam screening — from your server, when a form is submitted, only if GraceGuard is turned on for this site in your AI Privacy Center dashboard.** After a submission passes the free checks, the plugin POSTs the submitted field values (for example name, email address and message), the form plugin's name and the form ID to `https://app.aiprivacycenter.com/api/v1/spam/check`, authenticated with your Scan Key (Site secret key). The platform screens them in memory and returns a verdict; it stores only the verdict, a score and reason codes, never the submitted content. For messages it cannot decide by rules alone it may send the message text, with email addresses, phone numbers and IP addresses removed, to its AI provider (Anthropic); this is never done for sites on the Healthcare plan or marked as collecting health information. If GraceGuard is not active the platform answers "not active" and the plugin stops asking for an hour. Held and spam submissions are kept in your own site's database (table `pgcc_spam_hold`) and deleted after 30 days. With GraceGuard on, the plugin also downloads a list of known spam networks from `https://app.aiprivacycenter.com/api/v1/spam/ip-list` at most once a day (authenticated with the same key) and checks the visitor's IP address against it **on your own server**: only a yes/no answer is sent with the check, never the IP address. If your site is behind Cloudflare, the two-letter country code Cloudflare reports for the visitor is sent with the check, for any country rules you set in your dashboard.
+* **Cloudflare Turnstile — only if you turn it on under Spam protection and enter your own Turnstile keys.** The visitor's browser loads `https://challenges.cloudflare.com/turnstile/v0/api.js`, which shows a Turnstile check on protected forms; Cloudflare receives what a browser request sends (IP address, user agent) plus the signals Turnstile collects. When the form is submitted, your server sends the Turnstile answer, your secret key and the visitor's IP address to `https://challenges.cloudflare.com/turnstile/v0/siteverify`. Turnstile is provided by Cloudflare, Inc.: [Turnstile privacy addendum](https://www.cloudflare.com/turnstile-privacy-policy/), [Cloudflare website terms](https://www.cloudflare.com/website-terms/).
 * **Configuration check — from your server, only when you click a button.** Pressing "Verify configuration" on the settings screen makes one request to `https://app.aiprivacycenter.com/api/v1/widget/{your-widget-key}/config` to confirm the key is recognized.
 
 **Terms and privacy**
@@ -115,6 +116,12 @@ No plugin can. AI Privacy Center provides tools and records to help you meet you
 4. The AI Privacy Center dashboard - plan, connected sites, open privacy requests and setup status.
 
 == Changelog ==
+
+= 1.12.2 =
+* GraceGuard: known spam networks. The plugin downloads a list of networks known to send spam (at most once a day) and checks the visitor's IP address against it on your own server; only a yes/no answer is sent to GraceGuard.
+* GraceGuard: country rules. If your site is behind Cloudflare, the visitor's country (as Cloudflare reports it) is sent with each check, so country rules set in your dashboard can apply. Language rules work on every site.
+* GraceGuard: the plugin reports how many times it couldn't reach GraceGuard, so outages are noticed. Submissions still go through as normal when that happens.
+* New, optional: Cloudflare Turnstile, using your own free Turnstile keys. Off by default; most sites don't need it. See External services.
 
 = 1.12.1 =
 * GraceGuard: each comment is now screened once. WordPress runs its comment-approval check twice per comment, which made every comment count twice in your GraceGuard results.
@@ -210,6 +217,9 @@ No plugin can. AI Privacy Center provides tools and records to help you meet you
 * Dead-URL default fixes.
 
 == Upgrade Notice ==
+
+= 1.12.2 =
+GraceGuard can now use known spam networks and your country and language rules. Adds an optional Cloudflare Turnstile check (off by default).
 
 = 1.12.1 =
 GraceGuard counts each comment once instead of twice.

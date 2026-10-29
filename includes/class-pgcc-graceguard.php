@@ -258,6 +258,23 @@ function pgcc_gg_call( $slug, $form_id, $payload ) {
         'formPlugin' => $slug,
         'formId'     => substr( (string) $form_id, 0, 120 ),
     );
+    // Known-bad networks: checked HERE against the list the platform serves;
+    // only yes/no is sent, never the visitor's IP address.
+    $listed = pgcc_gg_visitor_listed( $platform, $key );
+    if ( null !== $listed ) {
+        $body['ipListed'] = $listed;
+    }
+    // Country, for the site's country rules: only when the site's CDN reports it.
+    $country = pgcc_gg_visitor_country();
+    if ( '' !== $country ) {
+        $body['country'] = $country;
+    }
+    // Times GraceGuard couldn't be reached since the last successful check
+    // (we failed open). Reported once, then reset, for outage monitoring.
+    $failed = (int) get_option( 'pgcc_gg_failopen', 0 );
+    if ( $failed > 0 ) {
+        $body['failOpen'] = min( $failed, 100000 );
+    }
     $resp = wp_remote_post( $platform . '/api/v1/spam/check', array(
         'timeout' => PGCC_GG_TIMEOUT,
         'headers' => array(
@@ -268,9 +285,14 @@ function pgcc_gg_call( $slug, $form_id, $payload ) {
         'body'    => wp_json_encode( $body ),
     ) );
     if ( is_wp_error( $resp ) ) {
+        pgcc_gg_note_failopen( $failed );
         return null;
     }
     $code = (int) wp_remote_retrieve_response_code( $resp );
+    if ( $code >= 500 || 0 === $code ) {
+        pgcc_gg_note_failopen( $failed );
+        return null;
+    }
     $data = json_decode( (string) wp_remote_retrieve_body( $resp ), true );
     if ( 403 === $code && is_array( $data ) && array_key_exists( 'entitled', $data ) && false === $data['entitled'] ) {
         set_transient( 'pgcc_gg_off', 1, HOUR_IN_SECONDS );
@@ -282,11 +304,112 @@ function pgcc_gg_call( $slug, $form_id, $payload ) {
         return null;
     }
     update_option( 'pgcc_gg_active', '1', false );
+    if ( $failed > 0 ) {
+        update_option( 'pgcc_gg_failopen', 0, false );
+    }
     return array(
         'verdict'  => $verdict,
         'reasons'  => isset( $data['reasons'] ) && is_array( $data['reasons'] ) ? array_map( 'strval', $data['reasons'] ) : array(),
         'check_id' => isset( $data['checkId'] ) ? substr( (string) $data['checkId'], 0, 64 ) : '',
     );
+}
+
+// ---- Known-bad network list (checked locally) --------------------------------
+
+/**
+ * The visitor's IP as this server sees it. REMOTE_ADDR only by default: forwarded
+ * headers can be forged by the visitor. Sites behind a trusted proxy can supply
+ * the real address with the `pgcc_gg_visitor_ip` filter.
+ */
+function pgcc_gg_visitor_ip() {
+    $ip = isset( $_SERVER['REMOTE_ADDR'] ) ? (string) wp_unslash( $_SERVER['REMOTE_ADDR'] ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+    $ip = (string) apply_filters( 'pgcc_gg_visitor_ip', $ip );
+    return filter_var( $ip, FILTER_VALIDATE_IP ) ? $ip : '';
+}
+
+/** Two-letter country code from Cloudflare's CF-IPCountry header, or ''. Filterable. */
+function pgcc_gg_visitor_country() {
+    $c = isset( $_SERVER['HTTP_CF_IPCOUNTRY'] ) ? strtoupper( (string) wp_unslash( $_SERVER['HTTP_CF_IPCOUNTRY'] ) ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+    $c = strtoupper( (string) apply_filters( 'pgcc_gg_visitor_country', $c ) );
+    return ( preg_match( '/^[A-Z]{2}$/', $c ) && 'XX' !== $c && 'T1' !== $c ) ? $c : '';
+}
+
+/**
+ * The bad-network list (array of CIDR strings), cached for a day. Fetched at most
+ * once an hour after a failure. Returns null when no list is available.
+ */
+function pgcc_gg_ip_list( $platform, $key ) {
+    $cached = get_option( 'pgcc_gg_iplist', null );
+    $fresh  = is_array( $cached ) && isset( $cached['at'], $cached['cidrs'] ) && ( time() - (int) $cached['at'] ) < DAY_IN_SECONDS;
+    if ( $fresh || get_transient( 'pgcc_gg_iplist_wait' ) ) {
+        return is_array( $cached ) && isset( $cached['cidrs'] ) ? $cached['cidrs'] : null;
+    }
+    set_transient( 'pgcc_gg_iplist_wait', 1, HOUR_IN_SECONDS );
+    $resp = wp_remote_get( $platform . '/api/v1/spam/ip-list', array(
+        'timeout' => 4,
+        'headers' => array( 'Accept' => 'application/json', 'X-Site-Key' => $key ),
+    ) );
+    if ( is_wp_error( $resp ) || 200 !== (int) wp_remote_retrieve_response_code( $resp ) ) {
+        return is_array( $cached ) && isset( $cached['cidrs'] ) ? $cached['cidrs'] : null;
+    }
+    $data = json_decode( (string) wp_remote_retrieve_body( $resp ), true );
+    if ( ! is_array( $data ) || ! isset( $data['cidrs'] ) || ! is_array( $data['cidrs'] ) ) {
+        return is_array( $cached ) && isset( $cached['cidrs'] ) ? $cached['cidrs'] : null;
+    }
+    $cidrs = array_values( array_filter( array_map( 'strval', array_slice( $data['cidrs'], 0, 50000 ) ) ) );
+    update_option( 'pgcc_gg_iplist', array( 'at' => time(), 'version' => isset( $data['version'] ) ? (string) $data['version'] : '', 'cidrs' => $cidrs ), false );
+    delete_transient( 'pgcc_gg_iplist_wait' );
+    return $cidrs;
+}
+
+/** True/false when a list is available, null otherwise (then nothing is sent). */
+function pgcc_gg_visitor_listed( $platform, $key ) {
+    $ip = pgcc_gg_visitor_ip();
+    if ( '' === $ip ) {
+        return null;
+    }
+    $cidrs = pgcc_gg_ip_list( $platform, $key );
+    if ( null === $cidrs ) {
+        return null;
+    }
+    return pgcc_gg_ip_in_cidrs( $ip, $cidrs );
+}
+
+/** IPv4/IPv6 CIDR membership using packed addresses. */
+function pgcc_gg_ip_in_cidrs( $ip, $cidrs ) {
+    $addr = @inet_pton( $ip ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+    if ( false === $addr ) {
+        return false;
+    }
+    foreach ( $cidrs as $cidr ) {
+        $parts = explode( '/', (string) $cidr, 2 );
+        if ( 2 !== count( $parts ) ) {
+            continue;
+        }
+        $net  = @inet_pton( $parts[0] ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+        $bits = (int) $parts[1];
+        if ( false === $net || strlen( $net ) !== strlen( $addr ) || $bits < 0 || $bits > 8 * strlen( $net ) ) {
+            continue;
+        }
+        $whole = intdiv( $bits, 8 );
+        if ( substr( $addr, 0, $whole ) !== substr( $net, 0, $whole ) ) {
+            continue;
+        }
+        $rest = $bits % 8;
+        if ( 0 === $rest ) {
+            return true;
+        }
+        $mask = ( 0xff << ( 8 - $rest ) ) & 0xff;
+        if ( ( ord( $addr[ $whole ] ) & $mask ) === ( ord( $net[ $whole ] ) & $mask ) ) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/** GraceGuard didn't answer (network error / timeout / 5xx): count it for the next report. */
+function pgcc_gg_note_failopen( $current ) {
+    update_option( 'pgcc_gg_failopen', min( (int) $current + 1, 100000 ), false );
 }
 
 /** Keep a copy of a held/spam submission in this site's database. Returns the row id. */
