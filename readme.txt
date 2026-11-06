@@ -4,7 +4,7 @@ Tags: cookie consent, gdpr, ccpa, cookie banner, privacy policy
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.12.2
+Stable tag: 1.14.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -117,6 +117,21 @@ No plugin can. AI Privacy Center provides tools and records to help you meet you
 
 == Changelog ==
 
+= 1.14.1 =
+* Spam protection: Fluent Forms submissions from real visitors were being refused. Fixed: the plugin now reads its hidden check fields the way current Fluent Forms versions send them.
+* Spam protection: on current WPForms versions, submissions the plugin caught as spam could still be delivered. Fixed: they are now refused with the form's normal error message.
+* GraceGuard: when you release a held Fluent Forms or Elementor Pro message with "Not spam", it is now emailed to the form's own recipient instead of the site's admin address.
+
+= 1.14.0 =
+* GraceGuard: you can now delete a held message, or block its sender, from your AI Privacy Center dashboard as well as from Settings → Held messages.
+
+= 1.13.0 =
+* If your site has the AI Privacy Center Security Monitor, security hardening is now on by default, so your security grade improves without a separate switch. You can turn it off in your AI Privacy Center dashboard, or under Settings → AI Privacy Center → Security hardening. HSTS stays off until you turn it on.
+* Security hardening (part of the AI Privacy Center Security Monitor) now also removes every plugin's version tag from your pages (for example Site Kit, WooCommerce and Elementor), not just WordPress's.
+* Security hardening adds the Secure and SameSite=Lax flags to cookies your site sets on HTTPS pages, when they're missing. Cookies that already set SameSite keep their setting.
+* Security hardening rewrites http:// links to your own site as https:// on HTTPS pages, so your own images, scripts and stylesheets don't load insecurely. Links to other sites are left alone.
+* When security hardening turns on or off, or HSTS changes, the plugin clears the page cache of common caching plugins and hosts (WP Rocket, W3 Total Cache, WP Super Cache, LiteSpeed Cache, SiteGround, WP Engine, WP Fastest Cache, Breeze, Hummingbird, Nginx Helper, Autoptimize) so the new settings reach visitors right away.
+
 = 1.12.2 =
 * GraceGuard: known spam networks. The plugin downloads a list of networks known to send spam (at most once a day) and checks the visitor's IP address against it on your own server; only a yes/no answer is sent to GraceGuard.
 * GraceGuard: country rules. If your site is behind Cloudflare, the visitor's country (as Cloudflare reports it) is sent with each check, so country rules set in your dashboard can apply. Language rules work on every site.
@@ -217,6 +232,9 @@ No plugin can. AI Privacy Center provides tools and records to help you meet you
 * Dead-URL default fixes.
 
 == Upgrade Notice ==
+
+= 1.14.1 =
+Important if you use Fluent Forms or WPForms with spam protection: fixes Fluent Forms refusing real visitors' submissions, and WPForms delivering submissions caught as spam. Also includes security-hardening improvements (1.13.0) and GraceGuard held-message actions (1.14.0).
 
 = 1.12.2 =
 GraceGuard can now use known spam networks and your country and language rules. Adds an optional Cloudflare Turnstile check (off by default).

@@ -127,6 +127,7 @@ function pgcc_refresh_hardening() {
     if ( ! is_array( $data ) || ! array_key_exists( 'enabled', $data ) ) {
         return false;
     }
+    $before = pgcc_hardening_effective();
     update_option(
         'pgcc_hardening_state',
         array(
@@ -136,6 +137,10 @@ function pgcc_refresh_hardening() {
         ),
         false
     );
+    $after = pgcc_hardening_effective();
+    if ( $before['enabled'] !== $after['enabled'] || $before['hsts'] !== $after['hsts'] ) {
+        pgcc_hardening_purge_caches();
+    }
     return true;
 }
 
@@ -202,6 +207,148 @@ function pgcc_hardening_hide_version() {
     }
     remove_action( 'wp_head', 'wp_generator' );
     add_filter( 'the_generator', '__return_empty_string' );
+}
+
+/**
+ * 1.13: strip EVERY <meta name="generator"> from <head>, not just WordPress's.
+ * Site Kit, WooCommerce, Elementor, Slider Revolution and others print their
+ * own, usually with a version number. Buffers wp_head output only.
+ */
+add_action( 'wp_head', 'pgcc_hardening_head_buffer_start', -9999 );
+add_action( 'wp_head', 'pgcc_hardening_head_buffer_end', PHP_INT_MAX );
+function pgcc_hardening_head_buffer_start() {
+    $eff = pgcc_hardening_effective();
+    if ( empty( $eff['enabled'] ) ) {
+        return;
+    }
+    $GLOBALS['pgcc_head_buffering'] = true;
+    ob_start();
+}
+function pgcc_hardening_head_buffer_end() {
+    if ( empty( $GLOBALS['pgcc_head_buffering'] ) ) {
+        return;
+    }
+    $GLOBALS['pgcc_head_buffering'] = false;
+    echo pgcc_hardening_strip_generators( (string) ob_get_clean() ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- the site's own head markup, only tags removed.
+}
+/** Remove generator meta tags. Pure; unit-tested. */
+function pgcc_hardening_strip_generators( $html ) {
+    return (string) preg_replace( '/<meta\s+[^>]*name\s*=\s*["\']generator["\'][^>]*>\s*/i', '', $html );
+}
+
+// ---------------------------------------------------------------------------
+// 1.13: Secure + SameSite on the site's own cookies (front end, HTTPS only).
+// ---------------------------------------------------------------------------
+
+add_action( 'init', 'pgcc_hardening_cookie_flags_register', 1 );
+function pgcc_hardening_cookie_flags_register() {
+    $eff = pgcc_hardening_effective();
+    if ( empty( $eff['enabled'] ) || is_admin() || ! pgcc_request_is_https() || ! function_exists( 'header_register_callback' ) ) {
+        return;
+    }
+    if ( defined( 'DOING_CRON' ) && DOING_CRON ) {
+        return;
+    }
+    header_register_callback( 'pgcc_hardening_rewrite_cookie_headers' );
+}
+function pgcc_hardening_rewrite_cookie_headers() {
+    $cookies = array();
+    foreach ( headers_list() as $h ) {
+        if ( 0 === stripos( $h, 'Set-Cookie:' ) ) {
+            $cookies[] = trim( substr( $h, strlen( 'Set-Cookie:' ) ) );
+        }
+    }
+    if ( empty( $cookies ) ) {
+        return;
+    }
+    header_remove( 'Set-Cookie' );
+    foreach ( $cookies as $c ) {
+        header( 'Set-Cookie: ' . pgcc_hardening_secure_cookie( $c ), false );
+    }
+}
+/** Add "; Secure" and "; SameSite=Lax" when missing. Never changes an explicit SameSite. Pure; unit-tested. */
+function pgcc_hardening_secure_cookie( $cookie ) {
+    $out = rtrim( (string) $cookie, "; \t" );
+    if ( ! preg_match( '/;\s*secure\s*(;|$)/i', $out ) ) {
+        $out .= '; Secure';
+    }
+    if ( ! preg_match( '/;\s*samesite\s*=/i', $out ) ) {
+        $out .= '; SameSite=Lax';
+    }
+    return $out;
+}
+
+// ---------------------------------------------------------------------------
+// 1.13: http:// links to THIS site rewritten to https:// (front-end HTML only).
+// Third-party http:// resources are left alone (the CSP's
+// upgrade-insecure-requests already upgrades them in browsers).
+// ---------------------------------------------------------------------------
+
+add_action( 'template_redirect', 'pgcc_hardening_mixed_content_start', 1 );
+function pgcc_hardening_mixed_content_start() {
+    $eff = pgcc_hardening_effective();
+    if ( empty( $eff['enabled'] ) || ! pgcc_request_is_https() || is_feed() || is_admin() ) {
+        return;
+    }
+    if ( ( defined( 'REST_REQUEST' ) && REST_REQUEST ) || ( function_exists( 'wp_doing_ajax' ) && wp_doing_ajax() ) ) {
+        return;
+    }
+    if ( 0 !== strpos( (string) home_url(), 'https://' ) ) {
+        return;
+    }
+    ob_start( 'pgcc_hardening_mixed_content_filter' );
+}
+function pgcc_hardening_mixed_content_filter( $html ) {
+    foreach ( headers_list() as $h ) {
+        if ( 0 === stripos( $h, 'Content-Type:' ) && false === stripos( $h, 'html' ) ) {
+            return $html; // Not an HTML response.
+        }
+    }
+    $host = wp_parse_url( home_url(), PHP_URL_HOST );
+    return pgcc_hardening_upgrade_own_urls( $html, (string) $host );
+}
+/** Rewrite http:// URLs for the site's own host (and its www./bare twin) to https://. Pure; unit-tested. */
+function pgcc_hardening_upgrade_own_urls( $html, $host ) {
+    $host = strtolower( trim( (string) $host ) );
+    if ( '' === $host || '' === (string) $html ) {
+        return $html;
+    }
+    $bare  = preg_replace( '/^www\./', '', $host );
+    $hosts = array_unique( array( $host, $bare, 'www.' . $bare ) );
+    $alt   = implode( '|', array_map( 'preg_quote', $hosts ) );
+    // http://host or http:\/\/host (JSON-escaped inside inline scripts), only when the host ends there.
+    return (string) preg_replace( '#http:(\\\\?/\\\\?/)(' . $alt . ')(?=[/:"\'\s?\#\\\\]|$)#i', 'https:$1$2', $html );
+}
+
+// ---------------------------------------------------------------------------
+// 1.13: purge page caches when hardening changes, so visitors (and the next
+// scan) get the new headers instead of a cached copy. Every call is guarded:
+// only caches that are actually installed are touched.
+// ---------------------------------------------------------------------------
+
+add_action( 'update_option_pgcc_hardening_hsts', 'pgcc_hardening_purge_caches', 20, 0 );
+add_action( 'update_option_pgcc_hardening_mode', 'pgcc_hardening_purge_caches', 30, 0 );
+function pgcc_hardening_purge_caches() {
+    $done = array();
+    if ( function_exists( 'rocket_clean_domain' ) ) { rocket_clean_domain(); $done[] = 'WP Rocket'; }
+    if ( function_exists( 'w3tc_flush_all' ) ) { w3tc_flush_all(); $done[] = 'W3 Total Cache'; }
+    if ( function_exists( 'wp_cache_clear_cache' ) ) { wp_cache_clear_cache(); $done[] = 'WP Super Cache'; }
+    if ( function_exists( 'sg_cachepress_purge_cache' ) ) { sg_cachepress_purge_cache(); $done[] = 'SiteGround'; }
+    if ( class_exists( 'WpFastestCache' ) && isset( $GLOBALS['wp_fastest_cache'] ) && method_exists( $GLOBALS['wp_fastest_cache'], 'deleteCache' ) ) { $GLOBALS['wp_fastest_cache']->deleteCache( true ); $done[] = 'WP Fastest Cache'; }
+    if ( class_exists( 'WpeCommon' ) ) {
+        if ( method_exists( 'WpeCommon', 'purge_memcached' ) ) { WpeCommon::purge_memcached(); }
+        if ( method_exists( 'WpeCommon', 'purge_varnish_cache' ) ) { WpeCommon::purge_varnish_cache(); }
+        $done[] = 'WP Engine';
+    }
+    if ( has_action( 'litespeed_purge_all' ) || defined( 'LSCWP_V' ) ) { do_action( 'litespeed_purge_all' ); $done[] = 'LiteSpeed'; }
+    if ( defined( 'BREEZE_VERSION' ) ) { do_action( 'breeze_clear_all_cache' ); $done[] = 'Breeze'; }
+    if ( defined( 'WPHB_VERSION' ) ) { do_action( 'wphb_clear_page_cache' ); $done[] = 'Hummingbird'; }
+    if ( defined( 'NGINX_HELPER_BASEPATH' ) || has_action( 'rt_nginx_helper_purge_all' ) ) { do_action( 'rt_nginx_helper_purge_all' ); $done[] = 'Nginx Helper'; }
+    if ( class_exists( 'autoptimizeCache' ) && method_exists( 'autoptimizeCache', 'clearall' ) ) { autoptimizeCache::clearall(); $done[] = 'Autoptimize'; }
+    // Generic hook so hosts and other plugins can listen.
+    do_action( 'pgcc_hardening_caches_purged', $done );
+    update_option( 'pgcc_hardening_last_purge', array( 'at' => time(), 'caches' => $done ), false );
+    return $done;
 }
 
 /** Stop the refresh job when the plugin is deactivated. */

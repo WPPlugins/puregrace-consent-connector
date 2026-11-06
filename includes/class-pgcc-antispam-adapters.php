@@ -61,6 +61,47 @@ function pgcc_antispam_labeled( $pairs ) {
     return $out;
 }
 
+/**
+ * First plain email address in a recipient setting ("a@x.com, b@y.com"),
+ * with {admin_email} / {wp.admin_email} resolved. '' when there is none (the
+ * release then falls back to the site admin).
+ */
+function pgcc_antispam_first_email( $setting ) {
+    $setting = str_replace( array( '{admin_email}', '{wp.admin_email}' ), (string) get_option( 'admin_email' ), (string) $setting );
+    foreach ( preg_split( '/[\s,;]+/', $setting ) as $part ) {
+        $part = trim( $part );
+        if ( '' !== $part && false === strpos( $part, '{' ) && false === strpos( $part, '[' ) && preg_match( '/^[^@\s]+@[^@\s]+\.[^@\s]+$/', $part ) ) {
+            return $part;
+        }
+    }
+    return '';
+}
+
+/** The email address a Fluent form's first enabled email notification goes to. */
+function pgcc_antispam_fluent_notify_to( $form_id ) {
+    global $wpdb;
+    if ( ! $form_id || ! is_object( $wpdb ) || ! method_exists( $wpdb, 'get_col' ) ) {
+        return '';
+    }
+    $table = $wpdb->prefix . 'fluentform_form_meta';
+    // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name is the plugin's own prefixed table.
+    $rows = $wpdb->get_col( $wpdb->prepare( "SELECT value FROM {$table} WHERE form_id = %d AND meta_key = 'notifications' ORDER BY id ASC", (int) $form_id ) );
+    foreach ( (array) $rows as $json ) {
+        $n = json_decode( (string) $json, true );
+        if ( ! is_array( $n ) || empty( $n['enabled'] ) || empty( $n['sendTo']['email'] ) ) {
+            continue;
+        }
+        if ( isset( $n['sendTo']['type'] ) && 'email' !== $n['sendTo']['type'] ) {
+            continue;
+        }
+        $to = pgcc_antispam_first_email( (string) $n['sendTo']['email'] );
+        if ( '' !== $to ) {
+            return $to;
+        }
+    }
+    return '';
+}
+
 /** Run the check for an integration; records and returns the result. */
 function pgcc_antispam_run( $slug, $data, $form_key ) {
     if ( ! pgcc_antispam_integration_enabled( $slug ) ) {
@@ -202,9 +243,35 @@ function pgcc_antispam_wpforms( $entry = array(), $form_data = array() ) {
             $r = array( 'spam' => true, 'reason' => 'gg_spam' );
         }
     }
-    if ( $r['spam'] && function_exists( 'wpforms' ) && isset( wpforms()->process ) ) {
-        wpforms()->process->errors[ $form_id ]['header'] = pgcc_antispam_refusal_message();
+    if ( $r['spam'] ) {
+        $process = pgcc_antispam_wpforms_process();
+        if ( $process ) {
+            $process->errors[ $form_id ]['header'] = pgcc_antispam_refusal_message();
+        }
     }
+}
+
+/**
+ * WPForms' form processor. WPForms 1.8+ loads it on demand through
+ * wpforms()->obj( 'process' ); isset( wpforms()->process ) is false there
+ * (no __isset), which silently let flagged submissions through (found on a
+ * live WPForms 2.0.2 install, 6 Nov 2026).
+ */
+function pgcc_antispam_wpforms_process() {
+    if ( ! function_exists( 'wpforms' ) ) {
+        return null;
+    }
+    $w = wpforms();
+    if ( is_object( $w ) && method_exists( $w, 'obj' ) ) {
+        $p = $w->obj( 'process' );
+        if ( is_object( $p ) ) {
+            return $p;
+        }
+    }
+    if ( is_object( $w ) && property_exists( $w, 'process' ) && is_object( $w->process ) ) {
+        return $w->process;
+    }
+    return null;
 }
 
 // ---- Gravity Forms -----------------------------------------------------------
@@ -270,7 +337,9 @@ function pgcc_antispam_elementor( $record = null, $ajax_handler = null ) {
         }
         // HOLD: Elementor carries on and shows success; this request's emails
         // are held back (pre_wp_mail). Unverified on a live Elementor Pro site.
-        if ( 'SPAM' === pgcc_antispam_gg( 'elementor', $form_id, $pairs ? pgcc_antispam_labeled( $pairs ) : $_POST ) ) {
+        // "Not spam" re-sends to the form's own Email To, not the site admin.
+        $notify = ( is_object( $record ) && method_exists( $record, 'get_form_settings' ) ) ? pgcc_antispam_first_email( (string) $record->get_form_settings( 'email_to' ) ) : '';
+        if ( 'SPAM' === pgcc_antispam_gg( 'elementor', $form_id, $pairs ? pgcc_antispam_labeled( $pairs ) : $_POST, $notify ) ) {
             $r = array( 'spam' => true, 'reason' => 'gg_spam' );
         }
     }
@@ -288,13 +357,22 @@ function pgcc_antispam_elementor( $record = null, $ajax_handler = null ) {
 add_filter( 'fluentform/validation_errors', 'pgcc_antispam_fluent', 20, 4 );
 function pgcc_antispam_fluent( $errors = array(), $form_data = array(), $form = null, $fields = array() ) {
     $form_id = ( is_object( $form ) && isset( $form->id ) ) ? (int) $form->id : 0;
-    // Fluent Forms posts the form as a serialized string; it hands us the
-    // parsed fields here, which include our hidden inputs.
-    $r = pgcc_antispam_run( 'fluentforms', is_array( $form_data ) ? $form_data : array(), 'fluent:' . $form_id );
+    // Fluent Forms posts the form as a serialized string ($_POST['data']).
+    // The $form_data it hands this filter holds only the form's own fields:
+    // Fluent 6.x drops unknown inputs, including our hidden ones, which made
+    // every real submission fail as "no token" (found on a live Fluent Forms
+    // 6.2.1 install, 6 Nov 2026). Read our fields from the raw string.
+    $check = is_array( $form_data ) ? $form_data : array();
+    foreach ( pgcc_antispam_fluent_raw_fields() as $k => $v ) {
+        if ( ! isset( $check[ $k ] ) ) {
+            $check[ $k ] = $v;
+        }
+    }
+    $r = pgcc_antispam_run( 'fluentforms', $check, 'fluent:' . $form_id );
     // HOLD: Fluent carries on; this request's emails are held back
     // (pre_wp_mail). Unverified on a live Fluent Forms site — if Fluent sends
     // notifications in a background job, they still go out (owner gets the lead).
-    if ( ! $r['spam'] && 'SPAM' === pgcc_antispam_gg( 'fluentforms', $form_id, is_array( $form_data ) ? $form_data : array() ) ) {
+    if ( ! $r['spam'] && 'SPAM' === pgcc_antispam_gg( 'fluentforms', $form_id, is_array( $form_data ) ? $form_data : array(), pgcc_antispam_fluent_notify_to( $form_id ) ) ) {
         $r = array( 'spam' => true, 'reason' => 'gg_spam' );
     }
     if ( $r['spam'] ) {
@@ -304,4 +382,21 @@ function pgcc_antispam_fluent( $errors = array(), $form_data = array(), $form = 
         $errors['pgcc_antispam'] = array( pgcc_antispam_refusal_message() );
     }
     return $errors;
+}
+
+/** Our hidden fields (and Turnstile's) from Fluent's serialized $_POST['data']. */
+function pgcc_antispam_fluent_raw_fields() {
+    // phpcs:ignore WordPress.Security.NonceVerification.Missing -- public form; Fluent verifies its own nonce.
+    if ( ! isset( $_POST['data'] ) || ! is_string( $_POST['data'] ) ) {
+        return array();
+    }
+    $raw = array();
+    parse_str( wp_unslash( $_POST['data'] ), $raw ); // phpcs:ignore WordPress.Security.NonceVerification.Missing,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+    $out = array();
+    foreach ( array( 'pgcc_hp_website', 'pgcc_as_t', 'pgcc_as_s', 'pgcc_as_n', 'cf-turnstile-response' ) as $k ) {
+        if ( isset( $raw[ $k ] ) && is_scalar( $raw[ $k ] ) ) {
+            $out[ $k ] = (string) $raw[ $k ];
+        }
+    }
+    return $out;
 }

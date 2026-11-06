@@ -636,6 +636,15 @@ function pgcc_gg_rest_release( $req ) {
     return rest_ensure_response( array( 'released' => pgcc_gg_release( (int) $req['id'] ) ) );
 }
 
+/** Delete one held copy (dashboard "Delete" / "Block sender"). Only rows still awaiting review. */
+function pgcc_gg_rest_delete( $req ) {
+    $row = pgcc_gg_get( (int) $req['id'] );
+    if ( ! is_array( $row ) || ! in_array( $row['status'], array( 'held', 'spam' ), true ) ) {
+        return rest_ensure_response( array( 'deleted' => false ) );
+    }
+    return rest_ensure_response( array( 'deleted' => pgcc_gg_delete( (int) $req['id'] ) ) );
+}
+
 function pgcc_gg_register_rest() {
     register_rest_route( 'pgcc/v1', '/spam/held', array(
         'methods'             => 'GET',
@@ -645,6 +654,11 @@ function pgcc_gg_register_rest() {
     register_rest_route( 'pgcc/v1', '/spam/release/(?P<id>\d+)', array(
         'methods'             => 'POST',
         'callback'            => 'pgcc_gg_rest_release',
+        'permission_callback' => 'pgcc_gg_rest_permission',
+    ) );
+    register_rest_route( 'pgcc/v1', '/spam/delete/(?P<id>\d+)', array(
+        'methods'             => 'POST',
+        'callback'            => 'pgcc_gg_rest_delete',
         'permission_callback' => 'pgcc_gg_rest_permission',
     ) );
 }
