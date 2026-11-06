@@ -27,8 +27,10 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
-define( 'PGCC_TS_VERIFY_URL', 'https://challenges.cloudflare.com/turnstile/v0/siteverify' );
-define( 'PGCC_TS_SCRIPT_URL', 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit' );
+// Cloudflare Turnstile is an optional third-party service (off unless the site
+// owner turns it on with their own keys), disclosed under External services.
+define( 'PGCC_TS_VERIFY_URL', 'https://challenges.cloudflare.com/turnstile/v0/siteverify' ); // phpcs:ignore PluginCheck.CodeAnalysis.Offloading.OffloadedContent -- server-side verification API of an optional, disclosed service.
+define( 'PGCC_TS_SCRIPT_URL', 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit' ); // phpcs:ignore PluginCheck.CodeAnalysis.Offloading.OffloadedContent -- Cloudflare's Turnstile script cannot be self-hosted; optional and disclosed.
 
 function pgcc_ts_active() {
     return pgcc_antispam_enabled()

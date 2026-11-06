@@ -93,8 +93,9 @@ function pgcc_gg_schedule_purge() {
 function pgcc_gg_purge() {
     global $wpdb;
     $cutoff = gmdate( 'Y-m-d H:i:s', time() - PGCC_GG_HOLD_DAYS * DAY_IN_SECONDS );
-    // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+    // phpcs:disable WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- table name is $wpdb->prefix plus a fixed suffix (pgcc_gg_table()); every value goes through $wpdb->prepare().
     $wpdb->query( $wpdb->prepare( 'DELETE FROM ' . pgcc_gg_table() . ' WHERE created_at < %s', $cutoff ) );
+    // phpcs:enable
 }
 
 /** Called from the plugin's deactivation hook. */
@@ -544,8 +545,10 @@ function pgcc_gg_cf7_skip_mail( $skip ) {
 
 function pgcc_gg_get( $id ) {
     global $wpdb;
-    // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-    return $wpdb->get_row( $wpdb->prepare( 'SELECT * FROM ' . pgcc_gg_table() . ' WHERE id = %d', (int) $id ), ARRAY_A );
+    // phpcs:disable WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- table name is $wpdb->prefix plus a fixed suffix (pgcc_gg_table()); every value goes through $wpdb->prepare().
+    $row = $wpdb->get_row( $wpdb->prepare( 'SELECT * FROM ' . pgcc_gg_table() . ' WHERE id = %d', (int) $id ), ARRAY_A );
+    // phpcs:enable
+    return $row;
 }
 
 /**
@@ -610,11 +613,12 @@ function pgcc_gg_delete( $id ) {
 /** Rows awaiting review, newest first. */
 function pgcc_gg_list( $limit = 100 ) {
     global $wpdb;
-    // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+    // phpcs:disable WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- table name is $wpdb->prefix plus a fixed suffix (pgcc_gg_table()); every value goes through $wpdb->prepare().
     $rows = $wpdb->get_results( $wpdb->prepare(
         'SELECT * FROM ' . pgcc_gg_table() . " WHERE status IN ('held','spam') ORDER BY created_at DESC LIMIT %d",
         (int) $limit
     ), ARRAY_A );
+    // phpcs:enable
     return is_array( $rows ) ? $rows : array();
 }
 

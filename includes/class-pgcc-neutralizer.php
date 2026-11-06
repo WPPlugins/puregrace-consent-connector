@@ -161,7 +161,7 @@ class PGCC_Neutralizer {
 		array( 'platform.linkedin.com', null, 'functional' ),
 		array( 'www.youtube.com', '/iframe_api', 'functional' ),
 		array( 'player.vimeo.com', null, 'functional' ),
-		array( 'challenges.cloudflare.com', null, 'functional' ),
+		array( 'challenges.cloudflare.com', null, 'functional' ), // phpcs:ignore PluginCheck.CodeAnalysis.Offloading.OffloadedContent -- a host to recognise in the page, nothing is loaded from here.
 	);
 
 	/**

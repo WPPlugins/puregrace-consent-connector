@@ -3,7 +3,7 @@
  * Plugin Name: PureGrace Consent Connector for AI Privacy Center
  * Plugin URI: https://aiprivacycenter.com/wordpress-cookie-consent/
  * Description: Blocks hardcoded trackers server-side before the browser parses them, and connects your site to the AI Privacy Center consent platform (a service by Pure Grace AI, LLC).
- * Version: 1.14.1
+ * Version: 1.14.2
  * Requires at least: 5.8
  * Requires PHP: 7.4
  * Author: Pure Grace AI, LLC
@@ -41,7 +41,7 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
-define( 'PGCC_VERSION', '1.14.1' );
+define( 'PGCC_VERSION', '1.14.2' );
 define( 'PGCC_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 
 // Production defaults. Centralized so the settings form, the wp_head injection,
@@ -570,9 +570,9 @@ function pgcc_enqueue_widget_snippet() {
         return;
     }
 
-    // No version string on an external CDN URL (false = omit ?ver=); print in
-    // <head> (false = not in footer).
-    wp_register_script( 'pgcc-widget-stub', esc_url( $stub_url ), array(), false, false );
+    // No version string on the platform-hosted stub (null = no ?ver=; false
+    // would add WordPress's own version); print in <head> (false = not in footer).
+    wp_register_script( 'pgcc-widget-stub', esc_url( $stub_url ), array(), null, false ); // phpcs:ignore WordPress.WP.EnqueuedResourceParameters.MissingVersion, WordPress.WP.EnqueuedResourceParameters.NoExplicitVersion -- the stub is served by the AI Privacy Center platform and versioned there.
     wp_enqueue_script( 'pgcc-widget-stub' );
 }
 
@@ -891,7 +891,7 @@ function pgcc_purge_known_caches() {
         wpfc_clear_all_cache();
     }
     // LiteSpeed listens on this action.
-    do_action( 'litespeed_purge_all' );
+    do_action( 'litespeed_purge_all' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- LiteSpeed Cache's own purge action, fired on purpose.
 }
 
 // Purge known caches whenever the operator (re)configures the plugin so a stale,

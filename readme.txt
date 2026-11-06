@@ -4,7 +4,7 @@ Tags: cookie consent, gdpr, ccpa, cookie banner, privacy policy
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.14.1
+Stable tag: 1.14.2
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -116,6 +116,11 @@ No plugin can. AI Privacy Center provides tools and records to help you meet you
 4. The AI Privacy Center dashboard - plan, connected sites, open privacy requests and setup status.
 
 == Changelog ==
+
+= 1.14.2 =
+* Security hardening: the http:// to https:// redirect now always uses your site's own address from its settings, never the address the visitor's browser sent, and cleans the requested path first.
+* The consent banner loader is no longer tagged with your WordPress version number in its address.
+* Code clean-up from the WordPress Plugin Check report; no other change in behaviour.
 
 = 1.14.1 =
 * Spam protection: Fluent Forms submissions from real visitors were being refused. Fixed: the plugin now reads its hidden check fields the way current Fluent Forms versions send them.
@@ -232,6 +237,9 @@ No plugin can. AI Privacy Center provides tools and records to help you meet you
 * Dead-URL default fixes.
 
 == Upgrade Notice ==
+
+= 1.14.2 =
+Tightens the http:// to https:// redirect used by security hardening, and tidies code flagged by the WordPress Plugin Check.
 
 = 1.14.1 =
 Important if you use Fluent Forms or WPForms with spam protection: fixes Fluent Forms refusing real visitors' submissions, and WPForms delivering submissions caught as spam. Also includes security-hardening improvements (1.13.0) and GraceGuard held-message actions (1.14.0).

@@ -170,13 +170,28 @@ function pgcc_hardening_redirect() {
     if ( 0 !== strpos( (string) home_url(), 'https://' ) ) {
         return; // Site isn't configured for HTTPS: never redirect.
     }
-    $host = isset( $_SERVER['HTTP_HOST'] ) ? preg_replace( '/[^A-Za-z0-9.\-:]/', '', wp_unslash( $_SERVER['HTTP_HOST'] ) ) : '';
-    $uri  = isset( $_SERVER['REQUEST_URI'] ) ? wp_unslash( $_SERVER['REQUEST_URI'] ) : '/';
-    if ( '' === $host ) {
+    // The site's own host (from its settings), never the request's Host header,
+    // so an unusual Host header cannot send a visitor somewhere else.
+    $target = pgcc_hardening_https_target( (string) home_url(), isset( $_SERVER['REQUEST_URI'] ) ? esc_url_raw( wp_unslash( $_SERVER['REQUEST_URI'] ) ) : '/' );
+    if ( '' === $target ) {
         return;
     }
-    wp_redirect( 'https://' . $host . $uri, 301, 'PureGrace Consent Connector' ); // phpcs:ignore WordPress.Security.SafeRedirect.wp_redirect_wp_redirect -- same host, scheme change only.
+    wp_safe_redirect( $target, 301, 'PureGrace Consent Connector' );
     exit;
+}
+
+/**
+ * https:// URL for a request path on this site: host (and port) from the
+ * site's home URL, path from the request. '' if the home URL has no host.
+ */
+function pgcc_hardening_https_target( $home_url, $request_uri ) {
+    $host = wp_parse_url( $home_url, PHP_URL_HOST );
+    if ( ! is_string( $host ) || '' === $host ) {
+        return '';
+    }
+    $port = wp_parse_url( $home_url, PHP_URL_PORT );
+    $path = '/' . ltrim( (string) $request_uri, '/' );
+    return 'https://' . $host . ( $port ? ':' . (int) $port : '' ) . $path;
 }
 
 add_action( 'send_headers', 'pgcc_hardening_headers', 99 );

@@ -33,6 +33,11 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
+// The checks below read the submitted fields of PUBLIC forms (logged-out
+// visitors), inside each form plugin's own submission hooks; the form plugin
+// verifies its own nonce. A nonce is not something a spam check can require.
+// phpcs:disable WordPress.Security.NonceVerification.Missing
+
 /** Generic message for refusals. Deliberately vague: it must not coach bots. */
 function pgcc_antispam_refusal_message() {
     return (string) apply_filters(
@@ -400,3 +405,5 @@ function pgcc_antispam_fluent_raw_fields() {
     }
     return $out;
 }
+
+// phpcs:enable WordPress.Security.NonceVerification.Missing
