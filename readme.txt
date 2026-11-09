@@ -4,7 +4,7 @@ Tags: cookie consent, gdpr, ccpa, cookie banner, privacy policy
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.14.2
+Stable tag: 1.14.3
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -116,6 +116,9 @@ No plugin can. AI Privacy Center provides tools and records to help you meet you
 4. The AI Privacy Center dashboard - plan, connected sites, open privacy requests and setup status.
 
 == Changelog ==
+
+= 1.14.3 =
+* Accessibility fixes: colour-contrast fixes for links and buttons were being refused with "Selector not allowed" because the safety check rejected ordinary CSS selectors containing quotes or ">". These are now accepted; anything that could break out of the style block is still refused.
 
 = 1.14.2 =
 * Security hardening: the http:// to https:// redirect now always uses your site's own address from its settings, never the address the visitor's browser sent, and cleans the requested path first.
@@ -237,6 +240,9 @@ No plugin can. AI Privacy Center provides tools and records to help you meet you
 * Dead-URL default fixes.
 
 == Upgrade Notice ==
+
+= 1.14.3 =
+Lets AI Privacy Center apply colour-contrast fixes to links and buttons that earlier versions refused.
 
 = 1.14.2 =
 Tightens the http:// to https:// redirect used by security hardening, and tidies code flagged by the WordPress Plugin Check.

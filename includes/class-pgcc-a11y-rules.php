@@ -113,7 +113,11 @@ class PGCC_A11y_Rules {
         $out = array();
         foreach ( $blocks as $b ) {
             $sel = trim( $b[1] );
-            if ( '' === $sel || preg_match( '/[<>"\'\\\\]|@|url\(|expression|javascript/i', $sel ) ) {
+            // Quotes and the child combinator are ordinary CSS (axe reports
+            // selectors like a[href$="x.com"] and .wrap > a) and cannot escape a
+            // <style> element. What can: "<" (for </style>), backslash escapes,
+            // and comments that would swallow the rules after this one.
+            if ( '' === $sel || preg_match( '/[<\\\\]|\/\*|\*\/|@|url\(|expression|javascript/i', $sel ) ) {
                 return new WP_Error( 'bad_css', 'Selector not allowed.', array( 'status' => 400 ) );
             }
             $decls = array();
