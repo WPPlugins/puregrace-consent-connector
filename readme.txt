@@ -4,7 +4,7 @@ Tags: cookie consent, gdpr, ccpa, cookie banner, privacy policy
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.14.3
+Stable tag: 1.14.4
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -116,6 +116,9 @@ No plugin can. AI Privacy Center provides tools and records to help you meet you
 4. The AI Privacy Center dashboard - plan, connected sites, open privacy requests and setup status.
 
 == Changelog ==
+
+= 1.14.4 =
+* Accessibility fixes: AI Privacy Center can now fix low-contrast text colours that are set in your page content (block colour settings or inline styles). The page is saved as a revision first, the block editor keeps showing the block as valid, and a fix that does not clear the issue is rolled back automatically.
 
 = 1.14.3 =
 * Accessibility fixes: colour-contrast fixes for links and buttons were being refused with "Selector not allowed" because the safety check rejected ordinary CSS selectors containing quotes or ">". These are now accepted; anything that could break out of the style block is still refused.
@@ -240,6 +243,9 @@ No plugin can. AI Privacy Center provides tools and records to help you meet you
 * Dead-URL default fixes.
 
 == Upgrade Notice ==
+
+= 1.14.4 =
+Lets AI Privacy Center fix low-contrast text colours set in your page content.
 
 = 1.14.3 =
 Lets AI Privacy Center apply colour-contrast fixes to links and buttons that earlier versions refused.

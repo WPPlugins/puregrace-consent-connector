@@ -71,7 +71,7 @@ function pgcc_a11y_handle_apply( WP_REST_Request $req ) {
     $value    = $req->get_param( 'value' );
     $value    = null === $value ? null : (string) $value;
 
-    if ( ! $page_url || ! $orig || ! in_array( $type, array( 'IMG_ALT', 'LINK_TEXT', 'EMPTY_HEADING' ), true ) ) {
+    if ( ! $page_url || ! $orig || ! in_array( $type, array( 'IMG_ALT', 'LINK_TEXT', 'EMPTY_HEADING', 'TEXT_COLOR' ), true ) ) {
         return pgcc_a11y_err( 'bad_request', 'pageUrl, fixType and originalHtml are required.' );
     }
     $post_id = url_to_postid( $page_url );
@@ -161,6 +161,11 @@ function pgcc_a11y_handle_apply( WP_REST_Request $req ) {
         if ( 0 === $count ) {
             return pgcc_a11y_err( 'not_in_content', 'That link is not in this page\'s editable content (it may be in a menu, widget or theme).', 409 );
         }
+    } elseif ( 'TEXT_COLOR' === $type ) {
+        $new = pgcc_a11y_apply_text_color( $content, $orig, $value, (string) $req->get_param( 'from' ) );
+        if ( is_wp_error( $new ) ) {
+            return $new;
+        }
     } else { // EMPTY_HEADING
         $tag   = strtolower( preg_match( '/<(h[1-6])\b/i', $orig, $hm ) ? $hm[1] : 'h2' );
         $count = 0;
@@ -212,6 +217,110 @@ function pgcc_a11y_handle_apply( WP_REST_Request $req ) {
         'attachmentId' => $att_id,
         'previousAlt'  => $prev_alt,
     ) );
+}
+
+/** Lower-case #rrggbb (expands #rgb), or '' when the value is not a hex colour. */
+function pgcc_a11y_norm_hex( $c ) {
+    $c = strtolower( trim( (string) $c ) );
+    if ( preg_match( '/^#([0-9a-f])([0-9a-f])([0-9a-f])$/', $c, $m ) ) {
+        return '#' . $m[1] . $m[1] . $m[2] . $m[2] . $m[3] . $m[3];
+    }
+    return preg_match( '/^#[0-9a-f]{6}$/', $c ) ? $c : '';
+}
+
+/** The text colour set in a tag's style attribute (not background-color), normalised; '' if none. */
+function pgcc_a11y_inline_color( $tag ) {
+    $style = pgcc_a11y_attr( $tag, 'style' );
+    if ( ! $style || ! preg_match( '/(?:^|[;\s])color\s*:\s*(#[0-9a-fA-F]{3,6})\b/', $style, $m ) ) {
+        return '';
+    }
+    return pgcc_a11y_norm_hex( $m[1] );
+}
+
+/**
+ * Change one element's text colour in post_content.
+ *
+ * The scanner's HTML identifies the element (tag, href, current colour, start of
+ * its visible text; attributes the scanner shortened with "..." are ignored).
+ * The colour is changed in the element's inline style and, when the element is
+ * the root of its block (directly after the block comment, optionally inside one
+ * wrapper div as buttons are), in the block's "text" colour attribute too, so the
+ * block editor regenerates the same markup and does not flag the block invalid.
+ *
+ * @return string|WP_Error The new content.
+ */
+function pgcc_a11y_apply_text_color( $content, $orig, $value, $from ) {
+    $new_color = pgcc_a11y_norm_hex( $value );
+    if ( ! $new_color ) {
+        return pgcc_a11y_err( 'bad_value', 'The new colour must be a #rrggbb value.' );
+    }
+    if ( ! preg_match( '/^\s*<([a-z0-9]+)\b/i', $orig, $tm ) ) {
+        return pgcc_a11y_err( 'bad_request', 'The scanned element has no tag.' );
+    }
+    $tag       = strtolower( $tm[1] );
+    $old_color = pgcc_a11y_inline_color( $orig );
+    if ( ! $old_color ) {
+        $old_color = pgcc_a11y_norm_hex( $from );
+    }
+    if ( ! $old_color ) {
+        return pgcc_a11y_err( 'no_inline_color', 'This element\'s colour is not set on the element itself (it comes from the theme or a colour preset), so it cannot be changed in the page content.', 409 );
+    }
+    $href  = pgcc_a11y_attr( $orig, 'href' );
+    $href  = ( $href && false === strpos( $href, '...' ) ) ? untrailingslashit( $href ) : null;
+    $text  = trim( preg_replace( '/\s+/u', ' ', html_entity_decode( wp_strip_all_tags( preg_replace( '/^\s*<[^>]*>/', '', $orig ) ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ) );
+    $text  = trim( preg_replace( '/(\.\.\.|…)$/u', '', $text ) );
+    $probe = function_exists( 'mb_substr' ) ? mb_substr( $text, 0, 30 ) : substr( $text, 0, 30 );
+
+    if ( ! preg_match_all( '/<' . $tag . '\b[^>]*>/i', $content, $all, PREG_OFFSET_CAPTURE ) ) {
+        return pgcc_a11y_err( 'not_in_content', 'That element is not in this page\'s editable content (it may come from the theme, a widget or a template).', 409 );
+    }
+    $hit = null;
+    foreach ( $all[0] as $cand ) {
+        list( $t, $off ) = $cand;
+        if ( pgcc_a11y_inline_color( $t ) !== $old_color ) {
+            continue;
+        }
+        if ( $href ) {
+            $h = pgcc_a11y_attr( $t, 'href' );
+            if ( ! $h || untrailingslashit( $h ) !== $href ) {
+                continue;
+            }
+        }
+        if ( '' !== $probe ) {
+            $after = trim( preg_replace( '/\s+/u', ' ', html_entity_decode( wp_strip_all_tags( substr( $content, $off + strlen( $t ), 600 ) ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ) );
+            if ( 0 !== strpos( $after, $probe ) ) {
+                continue;
+            }
+        }
+        $hit = $cand;
+        break;
+    }
+    if ( ! $hit ) {
+        return pgcc_a11y_err( 'not_in_content', 'That element (with its current colour) is not in this page\'s editable content. It may come from the theme, a widget or a template, or it was already changed.', 409 );
+    }
+    list( $t, $off ) = $hit;
+    $new_tag = preg_replace( '/((?:^|[;\s"\'])color\s*:\s*)#[0-9a-fA-F]{3,6}/', '${1}' . $new_color, $t, 1 );
+    if ( null === $new_tag || $new_tag === $t ) {
+        return pgcc_a11y_err( 'no_inline_color', 'Could not change the colour on this element.', 409 );
+    }
+    $out = substr( $content, 0, $off ) . $new_tag . substr( $content, $off + strlen( $t ) );
+
+    // Keep the block's own colour attribute in step when this element IS the block.
+    $cstart = strrpos( substr( $out, 0, $off ), '<!-- wp:' );
+    if ( false !== $cstart ) {
+        $cend = strpos( $out, '-->', $cstart );
+        if ( false !== $cend && $cend < $off ) {
+            $between = substr( $out, $cend + 3, $off - ( $cend + 3 ) );
+            if ( preg_match( '/^\s*(<div\b[^>]*>\s*)?$/i', $between ) ) {
+                $comment = substr( $out, $cstart, $cend + 3 - $cstart );
+                $patched = preg_replace( '/("text"\s*:\s*")' . preg_quote( $old_color, '/' ) . '(")/i', '${1}' . $new_color . '${2}', $comment, 1 );
+                if ( null !== $patched && $patched !== $comment ) {
+                    $out = substr( $out, 0, $cstart ) . $patched . substr( $out, $cend + 3 );
+                }
+            }
+        }
+    }
+    return $out;
 }
 
 function pgcc_a11y_attachment_id_from_html( $html, $src ) {
