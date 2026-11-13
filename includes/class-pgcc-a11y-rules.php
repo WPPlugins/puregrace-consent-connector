@@ -126,6 +126,15 @@ class PGCC_A11y_Rules {
                 if ( '' === $d ) {
                     continue;
                 }
+                // A site colour setting (CSS custom property), e.g. Elementor's
+                // --e-global-color-text. One value corrects every element that
+                // uses it without overriding elements that set their own colour.
+                // The name is kept exactly as given (custom property names are
+                // case-sensitive); the value must be a plain hex colour.
+                if ( preg_match( '/^(--[A-Za-z0-9][A-Za-z0-9_-]{0,80})\s*:\s*(#[0-9a-fA-F]{3,8})\s*(!important)?$/', $d, $cm ) ) {
+                    $decls[] = $cm[1] . ': ' . strtolower( $cm[2] ) . ' !important';
+                    continue;
+                }
                 if ( ! preg_match( '/^([a-z-]+)\s*:\s*([#\w\s().,%\/-]+?)\s*(!important)?$/i', $d, $m ) ) {
                     return new WP_Error( 'bad_css', 'Declaration not allowed: ' . substr( $d, 0, 60 ), array( 'status' => 400 ) );
                 }
