@@ -4,7 +4,7 @@ Tags: cookie consent, gdpr, ccpa, cookie banner, privacy policy
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.14.5
+Stable tag: 1.14.6
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -116,6 +116,9 @@ No plugin can. AI Privacy Center provides tools and records to help you meet you
 4. The AI Privacy Center dashboard - plan, connected sites, open privacy requests and setup status.
 
 == Changelog ==
+
+= 1.14.6 =
+* Accessibility fixes: empty links left behind in page content (a link with nothing inside it, which screen readers announce as an unnamed link) can now be hidden with one site-wide rule. Only links that are completely empty are affected; nothing visible is hidden.
 
 = 1.14.5 =
 * Accessibility fixes: when one of your theme's colour settings (for example the global text colour in Elementor or Astra) is the reason text fails contrast across the site, AI Privacy Center can now correct that one setting instead of adding a separate rule for every paragraph. Elements that set their own colour are left alone. As with every fix, it is re-scanned and rolled back automatically if it does not clear the issue.
@@ -246,6 +249,9 @@ No plugin can. AI Privacy Center provides tools and records to help you meet you
 * Dead-URL default fixes.
 
 == Upgrade Notice ==
+
+= 1.14.6 =
+Lets AI Privacy Center hide empty, unnamed links left behind in page content with one rule.
 
 = 1.14.5 =
 Lets AI Privacy Center correct a site-wide colour setting once instead of adding a rule for every element.

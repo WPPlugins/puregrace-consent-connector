@@ -135,6 +135,19 @@ class PGCC_A11y_Rules {
                     $decls[] = $cm[1] . ': ' . strtolower( $cm[2] ) . ' !important';
                     continue;
                 }
+                // Hiding is allowed for one thing only: elements with nothing in
+                // them (an empty link left behind in page content, which a
+                // screen reader announces as an unnamed link). Every selector in
+                // the block must carry :empty, so no content can be hidden.
+                if ( preg_match( '/^display\s*:\s*none\s*(!important)?$/i', $d ) ) {
+                    foreach ( explode( ',', $sel ) as $part ) {
+                        if ( false === strpos( $part, ':empty' ) ) {
+                            return new WP_Error( 'bad_css', 'display: none is only allowed on :empty elements.', array( 'status' => 400 ) );
+                        }
+                    }
+                    $decls[] = 'display: none !important';
+                    continue;
+                }
                 if ( ! preg_match( '/^([a-z-]+)\s*:\s*([#\w\s().,%\/-]+?)\s*(!important)?$/i', $d, $m ) ) {
                     return new WP_Error( 'bad_css', 'Declaration not allowed: ' . substr( $d, 0, 60 ), array( 'status' => 400 ) );
                 }
