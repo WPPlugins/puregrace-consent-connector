@@ -30,6 +30,12 @@ class PGCC_A11y_Rules {
 
     const OPTION   = 'pgcc_a11y_rules';
     const MAX      = 200;
+    // CSS rules cost a few bytes each in one <style> block; the other kinds each
+    // run a pattern over the whole page. So CSS gets a higher ceiling (a site
+    // with ~900 pages built in a page builder reached 200 with fixes still
+    // waiting, 2026-11-17), bounded by total size as well as count.
+    const MAX_CSS       = 600;
+    const MAX_CSS_BYTES = 150000;
     const ATTRS    = array( 'alt', 'aria-label', 'aria-labelledby', 'aria-hidden', 'title', 'role', 'lang', 'tabindex', 'aria-describedby' );
     const CSS_PROPS = array( 'color', 'background-color', 'outline', 'outline-offset', 'outline-color', 'outline-width', 'outline-style', 'text-decoration', 'font-size', 'min-width', 'min-height', 'padding', 'line-height', 'opacity', 'box-shadow' );
 
@@ -327,12 +333,26 @@ function pgcc_a11y_rules_list() {
 
 function pgcc_a11y_rules_add( WP_REST_Request $req ) {
     $rules = PGCC_A11y_Rules::rules();
-    if ( count( $rules ) >= PGCC_A11y_Rules::MAX ) {
-        return new WP_Error( 'too_many', 'Rule limit reached.', array( 'status' => 409 ) );
-    }
-    $rule = PGCC_A11y_Rules::validate( (array) $req->get_json_params() );
+    $rule  = PGCC_A11y_Rules::validate( (array) $req->get_json_params() );
     if ( is_wp_error( $rule ) ) {
         return $rule;
+    }
+    $css_count = 0;
+    $css_bytes = 0;
+    foreach ( $rules as $existing ) {
+        if ( isset( $existing['op'] ) && 'css' === $existing['op'] ) {
+            $css_count++;
+            $css_bytes += strlen( isset( $existing['css'] ) ? (string) $existing['css'] : '' );
+        }
+    }
+    if ( 'css' === $rule['op'] ) {
+        $over = $css_count >= PGCC_A11y_Rules::MAX_CSS
+            || ( $css_bytes + strlen( (string) $rule['css'] ) ) > PGCC_A11y_Rules::MAX_CSS_BYTES;
+    } else {
+        $over = ( count( $rules ) - $css_count ) >= PGCC_A11y_Rules::MAX;
+    }
+    if ( $over ) {
+        return new WP_Error( 'too_many', 'Rule limit reached.', array( 'status' => 409 ) );
     }
     $rules[] = $rule;
     update_option( PGCC_A11y_Rules::OPTION, $rules, false );
