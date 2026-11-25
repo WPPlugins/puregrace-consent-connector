@@ -315,7 +315,32 @@ class PGCC_A11y_Rules {
             },
             $html
         );
-        return null === $out ? $html : $out;
+        if ( null === $out ) {
+            $out = $html;
+        }
+
+        // The same fault as it usually appears in the page source: a link opened
+        // around another link, <a href="X"><b><a href="X">text</a></b></a>.
+        // Links cannot nest, so the browser closes the outer one at once and
+        // leaves an empty link in front of the real one (which is what a scan
+        // reports). Drop the outer opening tag: the real link is untouched, and
+        // the now-unmatched closing tag is ignored by every HTML parser. Same
+        // narrow conditions as above for the tag that is dropped.
+        $unwrapped = preg_replace_callback(
+            '#<a\\b([^<>]*)>((?:\\s|<(?:b|strong|i|em|span|u|small|font)>)*)(?=<a\\b)#i',
+            function ( $m ) {
+                $attrs = $m[1];
+                if ( ! preg_match( '/\\bhref\\s*=/i', $attrs ) ) {
+                    return $m[0];
+                }
+                if ( preg_match( '/\\b(id|class|name|role|style|title|tabindex|aria-[a-z]+|data-[a-z0-9-]+)\\s*=/i', $attrs ) ) {
+                    return $m[0];
+                }
+                return $m[2];
+            },
+            $out
+        );
+        return null === $unwrapped ? $out : $unwrapped;
     }
 
     private static function apply_skip_link( $html, array $r ) {

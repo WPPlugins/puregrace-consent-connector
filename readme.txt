@@ -4,7 +4,7 @@ Tags: cookie consent, gdpr, ccpa, cookie banner, privacy policy
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.15.0
+Stable tag: 1.15.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -116,6 +116,9 @@ No plugin can. AI Privacy Center provides tools and records to help you meet you
 4. The AI Privacy Center dashboard - plan, connected sites, open privacy requests and setup status.
 
 == Changelog ==
+
+= 1.15.1 =
+* Accessibility fixes: the empty-link rule now also handles the most common cause, a link accidentally wrapped around another link, which browsers turn into an empty link in front of the real one. The real link is left exactly as it is.
 
 = 1.15.0 =
 * Accessibility fixes: links with nothing in them (including a link that wraps only an empty bold or italic tag) can now be hidden from screen readers and the tab order with one rule. Nothing is removed and nothing visible changes; links with any text, image, icon, class or id are never touched.
@@ -255,6 +258,9 @@ No plugin can. AI Privacy Center provides tools and records to help you meet you
 * Dead-URL default fixes.
 
 == Upgrade Notice ==
+
+= 1.15.1 =
+The empty-link rule now also handles a link wrapped around another link.
 
 = 1.15.0 =
 Lets AI Privacy Center hide leftover empty links from screen readers with one rule.
