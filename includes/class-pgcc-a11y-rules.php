@@ -47,7 +47,7 @@ class PGCC_A11y_Rules {
     /** Validate a rule from the API. Returns the clean rule or a WP_Error. */
     public static function validate( array $in ) {
         $op = isset( $in['op'] ) ? (string) $in['op'] : '';
-        if ( ! in_array( $op, array( 'set_attr', 'css', 'skip_link' ), true ) ) {
+        if ( ! in_array( $op, array( 'set_attr', 'css', 'skip_link', 'hide_hollow_links' ), true ) ) {
             return new WP_Error( 'bad_op', 'Unknown rule op.', array( 'status' => 400 ) );
         }
         $rule = array( 'op' => $op );
@@ -99,6 +99,9 @@ class PGCC_A11y_Rules {
                 return $clean;
             }
             $rule['css'] = $clean;
+        } elseif ( 'hide_hollow_links' === $op ) {
+            // Takes no parameters: what it may touch is fixed in apply_hide_hollow_links().
+            $rule['note'] = 'Hide links with no content from assistive technology';
         } else {
             $rule['text'] = isset( $in['text'] ) ? substr( wp_strip_all_tags( (string) $in['text'] ), 0, 60 ) : 'Skip to content';
         }
@@ -190,6 +193,8 @@ class PGCC_A11y_Rules {
                     $css[] = '/* ' . $r['id'] . ' */ ' . $r['css'];
                 } elseif ( 'skip_link' === $r['op'] ) {
                     $html = self::apply_skip_link( $html, $r );
+                } elseif ( 'hide_hollow_links' === $r['op'] ) {
+                    $html = self::apply_hide_hollow_links( $html );
                 }
             } catch ( Throwable $e ) {
                 // A rule must never break the page.
@@ -279,6 +284,40 @@ class PGCC_A11y_Rules {
     public static function matches_public( $t, $m ) { return self::matches( $t, $m ); }
     public static function set_attr_public( $t, $a, $v ) { return self::set_attr( $t, $a, $v ); }
 
+    /**
+     * A link with nothing in it -- <a href="..."></a>, or one wrapping only empty
+     * formatting tags such as <a href="..."><b></b></a> -- shows nothing on the
+     * page, but a screen reader still stops on it and announces an unnamed link.
+     * They are leftovers from editing. Mark each as hidden from assistive
+     * technology and take it out of the tab order. Nothing is removed and nothing
+     * visible changes.
+     *
+     * Deliberately narrow. Touched only when the link has an href and NONE of:
+     * id, class, name, role, style, title, tabindex, any aria-* or data-*
+     * attribute (those can mean it is styled as an icon, or is a script target);
+     * and its content is only whitespace and attribute-less b/strong/i/em/span/
+     * u/small/font tags that are themselves empty. An <i class="icon"> inside
+     * the link has an attribute, so an icon link is never matched.
+     */
+    private static function apply_hide_hollow_links( $html ) {
+        $blank = '(?:\s|&nbsp;|&\#160;|&\#xa0;)';
+        $out   = preg_replace_callback(
+            '#<a\b([^<>]*)>((?:' . $blank . '|<(b|strong|i|em|span|u|small|font)>' . $blank . '*</\3>)*)</a>#i',
+            function ( $m ) {
+                $attrs = $m[1];
+                if ( ! preg_match( '/\bhref\s*=/i', $attrs ) ) {
+                    return $m[0];
+                }
+                if ( preg_match( '/\b(id|class|name|role|style|title|tabindex|aria-[a-z]+|data-[a-z0-9-]+)\s*=/i', $attrs ) ) {
+                    return $m[0];
+                }
+                return '<a' . $attrs . ' aria-hidden="true" tabindex="-1">' . $m[2] . '</a>';
+            },
+            $html
+        );
+        return null === $out ? $html : $out;
+    }
+
     private static function apply_skip_link( $html, array $r ) {
         if ( stripos( $html, 'pgcc-skip-link' ) !== false ) {
             return $html;
@@ -336,6 +375,14 @@ function pgcc_a11y_rules_add( WP_REST_Request $req ) {
     $rule  = PGCC_A11y_Rules::validate( (array) $req->get_json_params() );
     if ( is_wp_error( $rule ) ) {
         return $rule;
+    }
+    // One of these is all a site can use: answer with the one already there.
+    if ( 'hide_hollow_links' === $rule['op'] ) {
+        foreach ( $rules as $existing ) {
+            if ( isset( $existing['op'] ) && 'hide_hollow_links' === $existing['op'] ) {
+                return rest_ensure_response( array( 'success' => true, 'ruleId' => $existing['id'] ) );
+            }
+        }
     }
     $css_count = 0;
     $css_bytes = 0;

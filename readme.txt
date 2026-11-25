@@ -4,7 +4,7 @@ Tags: cookie consent, gdpr, ccpa, cookie banner, privacy policy
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.14.7
+Stable tag: 1.15.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -116,6 +116,9 @@ No plugin can. AI Privacy Center provides tools and records to help you meet you
 4. The AI Privacy Center dashboard - plan, connected sites, open privacy requests and setup status.
 
 == Changelog ==
+
+= 1.15.0 =
+* Accessibility fixes: links with nothing in them (including a link that wraps only an empty bold or italic tag) can now be hidden from screen readers and the tab order with one rule. Nothing is removed and nothing visible changes; links with any text, image, icon, class or id are never touched.
 
 = 1.14.7 =
 * Accessibility fixes: large sites can now hold more style corrections (up to 600, with a total size limit) so fixes are no longer refused once 200 are in place. The limit for other kinds of fix is unchanged.
@@ -252,6 +255,9 @@ No plugin can. AI Privacy Center provides tools and records to help you meet you
 * Dead-URL default fixes.
 
 == Upgrade Notice ==
+
+= 1.15.0 =
+Lets AI Privacy Center hide leftover empty links from screen readers with one rule.
 
 = 1.14.7 =
 Raises the number of style corrections a large site can hold.
