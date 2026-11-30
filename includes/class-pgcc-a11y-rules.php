@@ -47,7 +47,7 @@ class PGCC_A11y_Rules {
     /** Validate a rule from the API. Returns the clean rule or a WP_Error. */
     public static function validate( array $in ) {
         $op = isset( $in['op'] ) ? (string) $in['op'] : '';
-        if ( ! in_array( $op, array( 'set_attr', 'css', 'skip_link', 'hide_hollow_links' ), true ) ) {
+        if ( ! in_array( $op, array( 'set_attr', 'css', 'skip_link', 'hide_hollow_links', 'name_from_text', 'label_to_control' ), true ) ) {
             return new WP_Error( 'bad_op', 'Unknown rule op.', array( 'status' => 400 ) );
         }
         $rule = array( 'op' => $op );
@@ -102,6 +102,10 @@ class PGCC_A11y_Rules {
         } elseif ( 'hide_hollow_links' === $op ) {
             // Takes no parameters: what it may touch is fixed in apply_hide_hollow_links().
             $rule['note'] = 'Hide links with no content from assistive technology';
+        } elseif ( 'name_from_text' === $op ) {
+            $rule['note'] = 'Put a link\'s own text back into a label that held only "(opens in a new tab)"';
+        } elseif ( 'label_to_control' === $op ) {
+            $rule['note'] = 'Move a label element\'s aria-label to the form control it labels';
         } else {
             $rule['text'] = isset( $in['text'] ) ? substr( wp_strip_all_tags( (string) $in['text'] ), 0, 60 ) : 'Skip to content';
         }
@@ -195,6 +199,10 @@ class PGCC_A11y_Rules {
                     $html = self::apply_skip_link( $html, $r );
                 } elseif ( 'hide_hollow_links' === $r['op'] ) {
                     $html = self::apply_hide_hollow_links( $html );
+                } elseif ( 'name_from_text' === $r['op'] ) {
+                    $html = self::apply_name_from_text( $html );
+                } elseif ( 'label_to_control' === $r['op'] ) {
+                    $html = self::apply_label_to_control( $html );
                 }
             } catch ( Throwable $e ) {
                 // A rule must never break the page.
@@ -299,6 +307,113 @@ class PGCC_A11y_Rules {
      * u/small/font tags that are themselves empty. An <i class="icon"> inside
      * the link has an attribute, so an icon link is never matched.
      */
+    /**
+     * Classes an editor adds to links it has touched and that carry no styling
+     * of their own. A hollow link wearing only these is still a hollow link.
+     */
+    const EDITOR_LINK_CLASSES = array( 'ek-link' );
+
+    /** The attribute string with a class attribute removed when it holds only editor classes. */
+    private static function without_editor_class( $attrs ) {
+        return preg_replace_callback( '/\\sclass\\s*=\\s*("([^"]*)"|\'([^\']*)\')/i', function ( $m ) {
+            $val    = isset( $m[3] ) && '' !== $m[3] ? $m[3] : ( isset( $m[2] ) ? $m[2] : '' );
+            $tokens = preg_split( '/\\s+/', trim( $val ), -1, PREG_SPLIT_NO_EMPTY );
+            foreach ( $tokens as $t ) {
+                if ( ! in_array( $t, self::EDITOR_LINK_CLASSES, true ) ) {
+                    return $m[0];
+                }
+            }
+            return '';
+        }, $attrs );
+    }
+
+    /**
+     * A link whose label was set to nothing but "(opens in a new tab)". The
+     * label replaces the link's text for screen readers, so "Generation Z" is
+     * announced as "opens in a new tab". Put the link's own text back in front:
+     * aria-label="Generation Z (opens in a new tab)". Only when the label is
+     * exactly such a note and the link has text of its own; any other label is
+     * someone's choice and is left alone.
+     */
+    private static function apply_name_from_text( $html ) {
+        $out = preg_replace_callback(
+            '#(<a\\b[^<>]*>)(.*?)</a>#is',
+            function ( $m ) {
+                $label = self::attr_of( $m[1], 'aria-label' );
+                if ( null === $label ) {
+                    return $m[0];
+                }
+                $note = trim( html_entity_decode( $label, ENT_QUOTES, 'UTF-8' ) );
+                if ( ! preg_match( '/^\\(?\\s*opens in (a )?new (tab|window)\\s*\\)?$/i', $note ) ) {
+                    return $m[0];
+                }
+                if ( false !== stripos( $m[2], '<a' ) ) {
+                    return $m[0];
+                }
+                $text = trim( preg_replace( '/\\s+/', ' ', html_entity_decode( strip_tags( $m[2] ), ENT_QUOTES, 'UTF-8' ) ) );
+                if ( '' === $text || strlen( $text ) > 200 ) {
+                    return $m[0];
+                }
+                $value = htmlspecialchars( $text . ' ' . $note, ENT_QUOTES, 'UTF-8' );
+                $open  = preg_replace_callback( '/\\saria-label\\s*=\\s*("[^"]*"|\'[^\']*\')/i', function () use ( $value ) {
+                    return ' aria-label="' . $value . '"';
+                }, $m[1], 1 );
+                return ( null === $open ? $m[1] : $open ) . $m[2] . '</a>';
+            },
+            $html
+        );
+        return null === $out ? $html : $out;
+    }
+
+    /**
+     * aria-label is not allowed on a <label> element, and a control whose only
+     * label is hidden (a CSS-only menu toggle: a checkbox plus a "burger" label)
+     * has no name. One fault, two reports. Move the text to the control the
+     * label points at: <label for="X" aria-label="Open menu"> + <input id="X">
+     * becomes <label for="X"> + <input id="X" aria-label="Open menu">. Only when
+     * the label has no role, the control exists in the page, and the control has
+     * no aria-label or aria-labelledby of its own.
+     */
+    private static function apply_label_to_control( $html ) {
+        if ( ! preg_match_all( '#<label\\b[^<>]*>#i', $html, $labels ) ) {
+            return $html;
+        }
+        foreach ( array_unique( $labels[0] ) as $tag ) {
+            $for  = self::attr_of( $tag, 'for' );
+            $text = self::attr_of( $tag, 'aria-label' );
+            if ( null === $for || '' === $for || null === $text || '' === trim( $text ) || null !== self::attr_of( $tag, 'role' ) ) {
+                continue;
+            }
+            if ( ! preg_match( '/^[A-Za-z][A-Za-z0-9_:.-]{0,80}$/', $for ) ) {
+                continue;
+            }
+            $moved = false;
+            $next  = preg_replace_callback(
+                '#<(?:input|select|textarea|button)\\b[^<>]*>#i',
+                function ( $c ) use ( $for, $text, &$moved ) {
+                    if ( $moved || self::attr_of( $c[0], 'id' ) !== $for ) {
+                        return $c[0];
+                    }
+                    if ( null !== self::attr_of( $c[0], 'aria-label' ) || null !== self::attr_of( $c[0], 'aria-labelledby' ) ) {
+                        return $c[0];
+                    }
+                    $moved = true;
+                    $safe = htmlspecialchars( html_entity_decode( $text, ENT_QUOTES, 'UTF-8' ), ENT_QUOTES, 'UTF-8' );
+                    return preg_replace_callback( '/^<([a-z0-9]+)/i', function ( $t ) use ( $safe ) {
+                        return '<' . $t[1] . ' aria-label="' . $safe . '"';
+                    }, $c[0], 1 );
+                },
+                $html
+            );
+            if ( ! $moved || null === $next ) {
+                continue;
+            }
+            $bare = preg_replace( '/\\saria-label\\s*=\\s*("[^"]*"|\'[^\']*\')/i', '', $tag, 1 );
+            $html = str_replace( $tag, $bare, $next );
+        }
+        return $html;
+    }
+
     private static function apply_hide_hollow_links( $html ) {
         $blank = '(?:\s|&nbsp;|&\#160;|&\#xa0;)';
         $out   = preg_replace_callback(
@@ -308,7 +423,7 @@ class PGCC_A11y_Rules {
                 if ( ! preg_match( '/\bhref\s*=/i', $attrs ) ) {
                     return $m[0];
                 }
-                if ( preg_match( '/\b(id|class|name|role|style|title|tabindex|aria-[a-z]+|data-[a-z0-9-]+)\s*=/i', $attrs ) ) {
+                if ( preg_match( '/\b(id|class|name|role|style|title|tabindex|aria-[a-z]+|data-[a-z0-9-]+)\s*=/i', self::without_editor_class( $attrs ) ) ) {
                     return $m[0];
                 }
                 return '<a' . $attrs . ' aria-hidden="true" tabindex="-1">' . $m[2] . '</a>';
@@ -333,7 +448,7 @@ class PGCC_A11y_Rules {
                 if ( ! preg_match( '/\\bhref\\s*=/i', $attrs ) ) {
                     return $m[0];
                 }
-                if ( preg_match( '/\\b(id|class|name|role|style|title|tabindex|aria-[a-z]+|data-[a-z0-9-]+)\\s*=/i', $attrs ) ) {
+                if ( preg_match( '/\\b(id|class|name|role|style|title|tabindex|aria-[a-z]+|data-[a-z0-9-]+)\\s*=/i', self::without_editor_class( $attrs ) ) ) {
                     return $m[0];
                 }
                 return $m[2];
@@ -401,10 +516,10 @@ function pgcc_a11y_rules_add( WP_REST_Request $req ) {
     if ( is_wp_error( $rule ) ) {
         return $rule;
     }
-    // One of these is all a site can use: answer with the one already there.
-    if ( 'hide_hollow_links' === $rule['op'] ) {
+    // One of each of these is all a site can use: answer with the one already there.
+    if ( in_array( $rule['op'], array( 'hide_hollow_links', 'name_from_text', 'label_to_control' ), true ) ) {
         foreach ( $rules as $existing ) {
-            if ( isset( $existing['op'] ) && 'hide_hollow_links' === $existing['op'] ) {
+            if ( isset( $existing['op'] ) && $rule['op'] === $existing['op'] ) {
                 return rest_ensure_response( array( 'success' => true, 'ruleId' => $existing['id'] ) );
             }
         }
