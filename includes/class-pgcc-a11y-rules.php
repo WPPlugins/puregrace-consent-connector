@@ -37,6 +37,12 @@ class PGCC_A11y_Rules {
     const MAX_CSS       = 600;
     const MAX_CSS_BYTES = 150000;
     const ATTRS    = array( 'alt', 'aria-label', 'aria-labelledby', 'aria-hidden', 'title', 'role', 'lang', 'tabindex', 'aria-describedby' );
+    /**
+     * Attributes a remove_attr rule may take off an element: any aria-* plus a
+     * short list. Never id, class, href, src, style, on* or data-*: removing
+     * those can change what the page does or how it looks.
+     */
+    const REMOVABLE = array( 'role', 'autocomplete', 'lang', 'xml:lang', 'headers', 'tabindex' );
     const CSS_PROPS = array( 'color', 'background-color', 'outline', 'outline-offset', 'outline-color', 'outline-width', 'outline-style', 'text-decoration', 'font-size', 'min-width', 'min-height', 'padding', 'line-height', 'opacity', 'box-shadow' );
 
     public static function rules() {
@@ -47,11 +53,11 @@ class PGCC_A11y_Rules {
     /** Validate a rule from the API. Returns the clean rule or a WP_Error. */
     public static function validate( array $in ) {
         $op = isset( $in['op'] ) ? (string) $in['op'] : '';
-        if ( ! in_array( $op, array( 'set_attr', 'css', 'skip_link', 'hide_hollow_links', 'name_from_text', 'label_to_control' ), true ) ) {
+        if ( ! in_array( $op, array( 'set_attr', 'remove_attr', 'fix_viewport', 'ensure_title', 'css', 'skip_link', 'hide_hollow_links', 'name_from_text', 'label_to_control' ), true ) ) {
             return new WP_Error( 'bad_op', 'Unknown rule op.', array( 'status' => 400 ) );
         }
         $rule = array( 'op' => $op );
-        if ( 'set_attr' === $op ) {
+        if ( 'set_attr' === $op || 'remove_attr' === $op ) {
             $m = isset( $in['match'] ) && is_array( $in['match'] ) ? $in['match'] : array();
             $tag = isset( $m['tag'] ) ? strtolower( preg_replace( '/[^a-z0-9]/i', '', (string) $m['tag'] ) ) : '';
             if ( '' === $tag ) {
@@ -75,6 +81,22 @@ class PGCC_A11y_Rules {
                 return new WP_Error( 'bad_match', 'A set_attr rule needs an id, class, href, src or name to match on.', array( 'status' => 400 ) );
             }
             $attr = isset( $in['attr'] ) ? strtolower( (string) $in['attr'] ) : '';
+            if ( 'remove_attr' === $op ) {
+                if ( ! self::removable( $attr ) ) {
+                    return new WP_Error( 'bad_attr', 'Attribute may not be removed.', array( 'status' => 400 ) );
+                }
+                // Optional: only remove while the attribute still holds the value
+                // that was reported, so a later correct value is left alone.
+                if ( isset( $in['value'] ) && '' !== (string) $in['value'] ) {
+                    $rule['value'] = substr( wp_strip_all_tags( (string) $in['value'] ), 0, 300 );
+                }
+                $rule['match'] = $match;
+                $rule['attr']  = $attr;
+                $rule['id']      = 'r_' . wp_generate_password( 12, false, false );
+                $rule['enabled'] = true;
+                $rule['created'] = gmdate( 'c' );
+                return $rule;
+            }
             if ( ! in_array( $attr, self::ATTRS, true ) ) {
                 return new WP_Error( 'bad_attr', 'Attribute not allowed.', array( 'status' => 400 ) );
             }
@@ -99,6 +121,14 @@ class PGCC_A11y_Rules {
                 return $clean;
             }
             $rule['css'] = $clean;
+        } elseif ( 'fix_viewport' === $op ) {
+            $rule['note'] = 'Let visitors zoom: remove user-scalable=no and a low maximum-scale from the viewport tag';
+        } elseif ( 'ensure_title' === $op ) {
+            $text = isset( $in['text'] ) ? trim( substr( wp_strip_all_tags( (string) $in['text'] ), 0, 120 ) ) : '';
+            if ( '' === $text ) {
+                return new WP_Error( 'bad_value', 'A title is required.', array( 'status' => 400 ) );
+            }
+            $rule['text'] = $text;
         } elseif ( 'hide_hollow_links' === $op ) {
             // Takes no parameters: what it may touch is fixed in apply_hide_hollow_links().
             $rule['note'] = 'Hide links with no content from assistive technology';
@@ -193,6 +223,12 @@ class PGCC_A11y_Rules {
             try {
                 if ( 'set_attr' === $r['op'] ) {
                     $html = self::apply_set_attr( $html, $r );
+                } elseif ( 'remove_attr' === $r['op'] ) {
+                    $html = self::apply_remove_attr( $html, $r );
+                } elseif ( 'fix_viewport' === $r['op'] ) {
+                    $html = self::apply_fix_viewport( $html );
+                } elseif ( 'ensure_title' === $r['op'] ) {
+                    $html = self::apply_ensure_title( $html, $r );
                 } elseif ( 'css' === $r['op'] ) {
                     $css[] = '/* ' . $r['id'] . ' */ ' . $r['css'];
                 } elseif ( 'skip_link' === $r['op'] ) {
@@ -290,6 +326,98 @@ class PGCC_A11y_Rules {
     }
 
     public static function matches_public( $t, $m ) { return self::matches( $t, $m ); }
+
+    /** May this attribute be removed by a remove_attr rule? */
+    public static function removable( $attr ) {
+        return in_array( $attr, self::REMOVABLE, true ) || 1 === preg_match( '/^aria-[a-z]{2,30}$/', (string) $attr );
+    }
+
+    /**
+     * Take one attribute off the elements a rule matches. For attributes that are
+     * wrong for the element (an ARIA attribute its role does not support, a role
+     * that does not exist, an autocomplete value browsers ignore): assistive
+     * technology already ignores or mis-reads them, so removing them changes
+     * nothing a visitor sees. When the rule carries a value, the attribute is
+     * removed only while it still holds that value.
+     */
+    private static function apply_remove_attr( $html, array $r ) {
+        $tag   = $r['match']['tag'];
+        $attr  = $r['attr'];
+        if ( ! self::removable( $attr ) ) {
+            return $html;
+        }
+        $count = 0;
+        $re    = '/\s' . preg_quote( $attr, '/' ) . '(\s*=\s*("[^"]*"|\'[^\']*\'|[^\s>]+))?(?=[\s>\/])/i';
+        return preg_replace_callback( '/<' . preg_quote( $tag, '/' ) . '\b[^>]*>/i', function ( $m ) use ( $r, $attr, $re, &$count ) {
+            if ( $count >= 50 || ! PGCC_A11y_Rules::matches_public( $m[0], $r['match'] ) ) {
+                return $m[0];
+            }
+            if ( isset( $r['value'] ) ) {
+                $cur = PGCC_A11y_Rules::attr_of_public( $m[0], $attr );
+                if ( null === $cur || html_entity_decode( $cur, ENT_QUOTES ) !== $r['value'] ) {
+                    return $m[0];
+                }
+            }
+            $out = preg_replace( $re, '', $m[0], 1 );
+            if ( null === $out || $out === $m[0] ) {
+                return $m[0];
+            }
+            $count++;
+            return $out;
+        }, $html );
+    }
+
+    public static function attr_of_public( $t, $n ) { return self::attr_of( $t, $n ); }
+
+    /**
+     * A viewport tag that stops visitors zooming (user-scalable=no, or a
+     * maximum-scale below 5). Only those two settings are taken out; width and
+     * initial-scale stay as the theme set them.
+     */
+    private static function apply_fix_viewport( $html ) {
+        return preg_replace_callback( '/<meta\b[^>]*\bname\s*=\s*["\']?viewport["\']?[^>]*>/i', function ( $m ) {
+            $content = PGCC_A11y_Rules::attr_of_public( $m[0], 'content' );
+            if ( null === $content || '' === $content ) {
+                return $m[0];
+            }
+            $keep = array();
+            foreach ( preg_split( '/[,;]/', $content ) as $part ) {
+                $part = trim( $part );
+                if ( '' === $part ) {
+                    continue;
+                }
+                if ( preg_match( '/^user-scalable\s*=\s*(no|0|false)$/i', $part ) ) {
+                    continue;
+                }
+                if ( preg_match( '/^maximum-scale\s*=\s*([0-9.]+)$/i', $part, $mm ) && (float) $mm[1] < 5 ) {
+                    continue;
+                }
+                $keep[] = $part;
+            }
+            $new = implode( ', ', $keep );
+            if ( $new === $content || '' === $new ) {
+                return $m[0];
+            }
+            return preg_replace( '/(\scontent\s*=\s*)("[^"]*"|\'[^\']*\')/i', '${1}"' . esc_attr( $new ) . '"', $m[0], 1 );
+        }, $html, 1 );
+    }
+
+    /** A page with no title, or an empty one, gets the given text. A title that has text is never touched. */
+    private static function apply_ensure_title( $html, array $r ) {
+        $title = '<title>' . esc_html( $r['text'] ) . '</title>';
+        if ( preg_match( '/<head\b[^>]*>.*?<\/head>/is', $html, $head ) ) {
+            if ( preg_match( '/<title\b[^>]*>(.*?)<\/title>/is', $head[0], $t ) ) {
+                if ( '' !== trim( wp_strip_all_tags( $t[1] ) ) ) {
+                    return $html;
+                }
+                $pos = strpos( $html, $t[0] );
+                return false === $pos ? $html : substr_replace( $html, $title, $pos, strlen( $t[0] ) );
+            }
+            $end = stripos( $html, '</head>' );
+            return false === $end ? $html : substr_replace( $html, $title . "\n", $end, 0 );
+        }
+        return $html;
+    }
     public static function set_attr_public( $t, $a, $v ) { return self::set_attr( $t, $a, $v ); }
 
     /**
@@ -517,7 +645,7 @@ function pgcc_a11y_rules_add( WP_REST_Request $req ) {
         return $rule;
     }
     // One of each of these is all a site can use: answer with the one already there.
-    if ( in_array( $rule['op'], array( 'hide_hollow_links', 'name_from_text', 'label_to_control' ), true ) ) {
+    if ( in_array( $rule['op'], array( 'hide_hollow_links', 'name_from_text', 'label_to_control', 'fix_viewport', 'ensure_title' ), true ) ) {
         foreach ( $rules as $existing ) {
             if ( isset( $existing['op'] ) && $rule['op'] === $existing['op'] ) {
                 return rest_ensure_response( array( 'success' => true, 'ruleId' => $existing['id'] ) );

@@ -4,7 +4,7 @@ Tags: cookie consent, gdpr, ccpa, cookie banner, privacy policy
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.16.0
+Stable tag: 1.17.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -116,6 +116,9 @@ No plugin can. AI Privacy Center provides tools and records to help you meet you
 4. The AI Privacy Center dashboard - plan, connected sites, open privacy requests and setup status.
 
 == Changelog ==
+
+= 1.17.0 =
+* Accessibility fixes: three more kinds of correction AI Privacy Center can apply as your pages are served. An attribute that is wrong for its element (an ARIA attribute the element's role does not support, a role that does not exist, an invalid autocomplete value) can be removed. A viewport tag that stops visitors zooming has only that restriction taken out. A page with no title gets one. Nothing visible changes.
 
 = 1.16.0 =
 * Accessibility fixes: three more corrections AI Privacy Center can apply as your pages are served. Links whose label was set to only "(opens in a new tab)" get their own text back in the label. A label element that carries an aria-label (not allowed) has it moved to the form control it labels, which fixes CSS-only menu toggles. The empty-link rule also recognises empty links that carry only an editor's own class.
@@ -261,6 +264,9 @@ No plugin can. AI Privacy Center provides tools and records to help you meet you
 * Dead-URL default fixes.
 
 == Upgrade Notice ==
+
+= 1.17.0 =
+Adds corrections for invalid ARIA and other attributes, zoom-blocking viewport tags and missing page titles.
 
 = 1.16.0 =
 Adds corrections for "(opens in a new tab)" link labels and CSS-only menu toggles.
